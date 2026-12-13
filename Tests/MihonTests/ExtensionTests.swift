@@ -3,6 +3,14 @@ import XCTest
 @testable import Mihon
 
 final class ExtensionTests: XCTestCase {
+    func testOnlyPopulatedExtensionTabsAppear() {
+        typealias Tab = ExtensionCenter.Section
+        XCTAssertEqual(Tab.available(hasSources: false, hasPackages: false), [.stores])
+        XCTAssertEqual(Tab.available(hasSources: true, hasPackages: false), [.sources, .stores])
+        XCTAssertEqual(Tab.available(hasSources: false, hasPackages: true), [.extensions, .stores])
+        XCTAssertEqual(Tab.available(hasSources: true, hasPackages: true), [.sources, .extensions, .stores])
+    }
+
     func testStoreLinks() throws {
         let index = "https://example.org/store/index.min.json"
         XCTAssertEqual(try ExtensionStore.address("  \(index)\n"), index)

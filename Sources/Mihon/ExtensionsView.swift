@@ -22,9 +22,13 @@ struct ExtensionsView: View {
         VStack(spacing: 0) {
             if let api = center.api {
                 HStack {
-                    Picker("Extensions", selection: $center.section) {
-                        ForEach(ExtensionCenter.Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 400)
+                    if center.sections.count > 1 {
+                        Picker("Extensions", selection: $center.visibleSection) {
+                            ForEach(center.sections, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 400)
+                    } else {
+                        Text("Repositories").font(.headline)
+                    }
                     Spacer()
                     Button {
                         center.run("Refreshing repositories…") {
@@ -41,7 +45,7 @@ struct ExtensionsView: View {
                 }.padding(16).disabled(center.busy)
                 Divider()
                 Group {
-                    switch center.section {
+                    switch center.visibleSection {
                     case .stores: repositories
                     case .extensions: packages
                     case .sources:
@@ -79,7 +83,7 @@ struct ExtensionsView: View {
             }
         }
         .onAppear { if center.runtime.installed && center.api == nil { center.start() } }
-        .onChange(of: center.section) {
+        .onChange(of: center.visibleSection) {
             filter = ""
             language = ""
         }
@@ -112,26 +116,30 @@ struct ExtensionsView: View {
                     Text("github.com/keiyoushi/extensions").foregroundStyle(.secondary)
                 }
             }
-            List(center.stores) { store in
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(store.name).font(.headline)
-                        Text(store.indexUrl).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                        if !store.signingKey.isEmpty {
-                            Text("Reported key · \(store.signingKey)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                        }
-                    }
-                    Spacer()
-                    Button("Remove") {
-                        confirmation = Confirmation(title: "Remove \(store.name)?",
-                            message: "Installed extensions and downloaded chapters will stay on this Mac.", button: "Remove") {
-                            center.changeStore(add: false, address: store.indexUrl)
-                        }
-                    }
-                }.padding(.vertical, 8)
-            }.listStyle(.inset)
+            if !center.stores.isEmpty { storeList }
         }.padding(20)
+    }
+
+    private var storeList: some View {
+        List(center.stores) { store in
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(store.name).font(.headline)
+                    Text(store.indexUrl).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    if !store.signingKey.isEmpty {
+                        Text("Reported key · \(store.signingKey)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    }
+                }
+                Spacer()
+                Button("Remove") {
+                    confirmation = Confirmation(title: "Remove \(store.name)?",
+                        message: "Installed extensions and downloaded chapters will stay on this Mac.", button: "Remove") {
+                        center.changeStore(add: false, address: store.indexUrl)
+                    }
+                }
+            }.padding(.vertical, 8)
+        }.listStyle(.inset)
     }
 
     private func addRepository() {
@@ -149,7 +157,9 @@ struct ExtensionsView: View {
                     Text(code == "all" ? "Multilingual" : Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
                 }
             }.labelsHidden().frame(width: 146)
-            if center.section == .extensions { Toggle("Installed", isOn: $installedOnly) }
+            if center.visibleSection == .extensions && center.packages.contains(where: \.isInstalled) {
+                Toggle("Installed", isOn: $installedOnly)
+            }
         }.padding(.horizontal, 16).padding(.top, 12)
     }
 
@@ -162,30 +172,40 @@ struct ExtensionsView: View {
         return VStack {
             searchBar(center.packages.map(\.lang))
             HStack {
-                Text("\(matches.count) extensions").foregroundStyle(.secondary)
+                Text(matches.count == 1 ? "1 extension" : "\(matches.count) extensions").foregroundStyle(.secondary)
                 Spacer()
                 Toggle("Hide mature sources", isOn: $safeOnly).toggleStyle(.switch).controlSize(.small)
             }.padding(.horizontal, 18)
-            if center.packages.isEmpty { empty }
-            else if matches.isEmpty { ContentUnavailableView.search(text: filter) }
+            if matches.isEmpty { noMatches }
             else {
-                List(matches) { item in
-                    HStack(spacing: 12) {
-                        Image(systemName: item.isInstalled ? "checkmark.circle.fill" : "puzzlepiece.extension")
-                            .font(.title2).foregroundStyle(item.isInstalled ? Color.green : .secondary)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).font(.headline)
-                            Text([item.lang.uppercased(), item.versionName, repoName(item), item.isObsolete ? "Obsolete" : ""]
-                                .filter { !$0.isEmpty }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(matches) { item in
+                            packageRow(item)
+                            Divider()
                         }
-                        Spacer()
-                        if item.hasUpdate { Button("Update") { confirm(item, .update) } }
-                        if item.isInstalled { Button("Uninstall") { confirm(item, .uninstall) } }
-                        else { Button("Install") { confirm(item, .install) } }
-                    }.padding(.vertical, 6)
-                }.listStyle(.inset)
+                    }.padding(.horizontal, 18)
+                }
             }
+        }.onChange(of: center.packages.contains(where: \.isInstalled), initial: true) { _, hasInstalled in
+            if !hasInstalled { installedOnly = false }
         }
+    }
+
+    private func packageRow(_ item: SourceExtension) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.isInstalled ? "checkmark.circle.fill" : "puzzlepiece.extension")
+                .font(.title2).foregroundStyle(item.isInstalled ? Color.green : .secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name).font(.headline)
+                Text([item.lang.uppercased(), item.versionName, repoName(item), item.isObsolete ? "Obsolete" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if item.hasUpdate { Button("Update") { confirm(item, .update) } }
+            if item.isInstalled { Button("Uninstall") { confirm(item, .uninstall) } }
+            else { Button("Install") { confirm(item, .install) } }
+        }.padding(.vertical, 9)
     }
 
     private var sources: some View {
@@ -194,10 +214,9 @@ struct ExtensionsView: View {
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter))
         }
         return VStack {
-            if center.sources.isEmpty { empty }
+            searchBar(center.sources.map(\.lang))
+            if matches.isEmpty { noMatches }
             else {
-                searchBar(center.sources.map(\.lang))
-                if matches.isEmpty { ContentUnavailableView.search(text: filter) }
                 List(matches) { source in
                     Button { Task { @MainActor in center.browse(source) } } label: {
                         HStack(spacing: 12) {
@@ -213,17 +232,15 @@ struct ExtensionsView: View {
         }
     }
 
-    private var empty: some View {
+    private var noMatches: some View {
         ContentUnavailableView {
-            Label("No sources installed", systemImage: "books.vertical")
-        } description: {
-            Text("Install a source from a repository or a local APK or JAR file.")
+            Label("No matches", systemImage: "magnifyingglass")
         } actions: {
-            Button(center.stores.isEmpty ? "Add Repository" : "Browse Extensions") {
-                center.section = center.stores.isEmpty ? .stores : .extensions
-                installedOnly = false
-            }.buttonStyle(.borderedProminent)
-            if let api = center.api { Button("Install from File…") { chooseFile(api) } }
+            if !filter.isEmpty || !language.isEmpty || installedOnly {
+                Button("Clear Filters") { filter = ""; language = ""; installedOnly = false }
+            } else {
+                Button("Manage Repositories") { center.section = .stores }
+            }
         }
     }
 

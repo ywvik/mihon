@@ -2,8 +2,22 @@ import AppKit
 import Observation
 import UniformTypeIdentifiers
 
-enum Shelf: Hashable {
+enum Shelf: Hashable, Codable {
     case library, current, favorites, history, bookmarks, updates, browse, extensions, category(String)
+
+    static let collections: [Shelf] = [.current, .favorites, .bookmarks, .history]
+
+    func contains(_ item: Chapter) -> Bool {
+        switch self {
+        case .favorites: item.favorite
+        case .current: item.opened != nil && !item.completed
+        case .history: item.opened != nil
+        case .bookmarks: !item.bookmarks.isEmpty
+        case .category(let name): item.categories.contains(name)
+        case .library, .updates: true
+        case .browse, .extensions: false
+        }
+    }
 
     var title: String {
         switch self {
@@ -98,6 +112,37 @@ final class LibraryModel {
         Set(library.chapters.flatMap(\.categories)).sorted()
     }
 
+    func inSidebar(_ destination: Shelf) -> Bool {
+        if library.preferences.hiddenShelves?.contains(destination) == true { return false }
+        switch destination {
+        case .library, .extensions: return true
+        case .browse: return !library.catalogs.isEmpty
+        default: return library.chapters.contains(where: destination.contains)
+        }
+    }
+
+    func setSidebar(_ destination: Shelf, enabled: Bool) {
+        var hidden = library.preferences.hiddenShelves ?? []
+        if enabled {
+            hidden.remove(destination)
+        } else {
+            hidden.insert(destination)
+            if shelf == destination { shelf = .library }
+        }
+        library.preferences.hiddenShelves = hidden
+    }
+
+    var selectionHasContent: Bool {
+        if shelf == .browse || shelf == .extensions { return true }
+        if shelf == .library && selectedSeries == nil { return true }
+        return library.chapters.contains { item in
+            guard shelf.contains(item) else { return false }
+            guard let folder = selectedSeries else { return true }
+            return item.url.deletingLastPathComponent() == folder
+                && (shelf != .library || !library.preferences.hideRead || !item.completed)
+        }
+    }
+
     func badge(for shelf: Shelf) -> Int {
         switch shelf {
         case .favorites: library.chapters.filter(\.favorite).count
@@ -131,16 +176,8 @@ final class LibraryModel {
             if !query.isEmpty && ![item.title, item.series, item.author].contains(where: {
                 $0.localizedCaseInsensitiveContains(query)
             }) { return false }
-            switch shelf {
-            case .favorites: return item.favorite
-            case .current: return item.opened != nil && !item.completed
-            case .history: return item.opened != nil
-            case .bookmarks: return !item.bookmarks.isEmpty
-            case .category(let name): return item.categories.contains(name)
-            case .library: return !library.preferences.hideRead || !item.completed
-            case .updates: return true
-            case .browse, .extensions: return false
-            }
+            if shelf == .library && library.preferences.hideRead && item.completed { return false }
+            return shelf.contains(item)
         }.sorted { first, second in
             switch ordering {
             case .recent: return (first.opened ?? .distantPast) > (second.opened ?? .distantPast)

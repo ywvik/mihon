@@ -92,36 +92,55 @@ struct SourceView: View {
                 TextField("Filter \(center.chapters.count) chapters", text: $chapterQuery).textFieldStyle(.roundedBorder)
                 Toggle("Oldest first", isOn: $ascending).toggleStyle(.button)
             }
-            List(ascending ? Array(items.reversed()) : items) { chapter in
-                let saved = library[title.origin(for: chapter)]
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(chapter.name).lineLimit(2).fontWeight(.medium)
-                        if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                            Text(scanlator).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let missing = saved?.missingPages {
-                            Text("\(missing) unavailable").font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                    Spacer()
-                    if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
-                        if saved.missingPages != nil {
-                            Button("Retry") { center.download(chapter, in: model, open: false) }
-                        }
-                        Button(saved.opened == nil ? "Read Offline" : "Resume") { model.open(saved.id) }
-                    } else {
-                        Button { center.download(chapter, in: model, open: false) } label: {
-                            Image(systemName: "arrow.down.circle")
-                        }.help("Save to library for offline reading")
-                        Button("Read") { center.download(chapter, in: model, open: true) }
-                    }
-                }.padding(.vertical, 5)
-            }.listStyle(.inset)
-                .overlay {
-                    if items.isEmpty && !center.busy { Text("No matching chapters").foregroundStyle(.secondary) }
+            if items.isEmpty {
+                if center.busy {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !chapterQuery.isEmpty {
+                    ContentUnavailableView {
+                        Label("No matching chapters", systemImage: "magnifyingglass")
+                    } actions: { Button("Clear Filter") { chapterQuery = "" } }
+                } else {
+                    ContentUnavailableView {
+                        Label("No chapters available", systemImage: "book.closed")
+                    } actions: { Button("Try Again") { center.select(title) } }
                 }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(ascending ? Array(items.reversed()) : items) { chapter in
+                            chapterRow(chapter, saved: library[title.origin(for: chapter)])
+                            Divider()
+                        }
+                    }.padding(.horizontal, 8)
+                }
+            }
         }
+    }
+
+    private func chapterRow(_ chapter: OnlineChapter, saved: Chapter?) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chapter.name).lineLimit(2).fontWeight(.medium)
+                if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                    Text(scanlator).font(.caption).foregroundStyle(.secondary)
+                }
+                if let missing = saved?.missingPages {
+                    Text("\(missing) unavailable").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
+                if saved.missingPages != nil {
+                    Button("Retry") { center.download(chapter, in: model, open: false) }
+                }
+                Button(saved.opened == nil ? "Read Offline" : "Resume") { model.open(saved.id) }
+            } else {
+                Button { center.download(chapter, in: model, open: false) } label: {
+                    Image(systemName: "arrow.down.circle")
+                }.help("Save to library for offline reading")
+                Button("Read") { center.download(chapter, in: model, open: true) }
+            }
+        }.padding(.vertical, 5)
     }
 }
 

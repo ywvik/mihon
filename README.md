@@ -52,6 +52,9 @@ or pinch to zoom. The reader menu includes scaling and background options.
 
 ## Library and downloads
 
+Collections appear in the sidebar when they have content. Use the **Settings** menu at the bottom
+of the sidebar to choose which ones appear, open a catalog or manage repositories.
+
 Right-click a cover to assign categories or mark it read. Set a folder check interval in
 Settings to discover new chapters while the app is running. **Catalogs** accepts HTTPS links
 to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
@@ -68,7 +71,7 @@ The helper listens on this Mac only, requires per-launch authentication and stop
    Mihon and Tachiyomi store links also open the repository field for review.
 2. Select **Extensions**, filter by language or name and confirm **Install**. Use the refresh
    button to check for updates. The menu also accepts compatible local APK and JAR files.
-3. Select **Sources**, choose a language and browse or search. Open a title and choose **Read**
+3. **Sources** appears once you install a source. Choose a language and browse or search. Open a title and choose **Read**
    to save a chapter and open it, or use the download button to save it for later.
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 

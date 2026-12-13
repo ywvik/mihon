@@ -10,32 +10,54 @@ struct LibraryView: View {
     @AppStorage("listStyle") private var listStyle = false
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        let collections = [Shelf.library] + Shelf.collections.filter(model.inSidebar)
+        let discovery = [Shelf.extensions, .browse, .updates].filter(model.inSidebar)
+        let categories = model.categories
+        return NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
                 List(selection: $model.shelf) {
                     Section("Collection") {
-                        ForEach([Shelf.library, .current, .favorites, .bookmarks, .history], id: \.self) { shelf in
+                        ForEach(collections, id: \.self) { shelf in
                             Label(shelf.title, systemImage: shelf.icon).tag(shelf)
                                 .badge(model.badge(for: shelf))
                         }
                     }
                     Section("Discover") {
-                        ForEach([Shelf.extensions, .browse, .updates], id: \.self) { shelf in
+                        ForEach(discovery, id: \.self) { shelf in
                             Label(shelf.title, systemImage: shelf.icon).tag(shelf)
                                 .badge(model.badge(for: shelf))
                         }
                     }
-                    if !model.categories.isEmpty {
+                    if !categories.isEmpty {
                         Section("Categories") {
-                            ForEach(model.categories, id: \.self) { name in
+                            ForEach(categories, id: \.self) { name in
                                 Label(name, systemImage: "folder").tag(Shelf.category(name))
                             }
                         }
                     }
-                }.listStyle(.sidebar)
+                }
+                .listStyle(.sidebar)
+                // Rebuild when shelves appear together to avoid reentering AppKit's table delegate.
+                .id(collections + discovery)
                 Divider()
                 HStack {
-                    SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    Menu {
+                        SettingsLink { Text("Settings…") }
+                        Button("Open a Catalog…") { model.shelf = .browse }
+                        Button("Manage Repositories…") {
+                            model.extensions.section = .stores
+                            model.shelf = .extensions
+                        }
+                        Section("Show in Sidebar When Available") {
+                            ForEach(Shelf.collections + [.browse, .updates], id: \.self) { shelf in
+                                Toggle(shelf.title, isOn: Binding(
+                                    get: { model.library.preferences.hiddenShelves?.contains(shelf) != true },
+                                    set: { model.setSidebar(shelf, enabled: $0) }
+                                ))
+                            }
+                        }
+                    } label: { Label("Settings", systemImage: "gearshape") }
+                        .menuStyle(.borderlessButton).fixedSize()
                     Spacer()
                     Button { model.showHelp = true } label: { Image(systemName: "keyboard") }
                         .help("Keyboard shortcuts (⌘/)")
@@ -90,11 +112,10 @@ struct LibraryView: View {
                 }
             }
         }
-        .onChange(of: model.library.chapters.count) {
-            if let folder = model.selectedSeries,
-               !model.library.chapters.contains(where: { $0.url.deletingLastPathComponent() == folder }) {
-                model.selectedSeries = nil
-            }
+        .onChange(of: model.selectionHasContent, initial: true) {
+            guard !model.selectionHasContent else { return }
+            model.selectedSeries = nil
+            if !model.selectionHasContent { model.shelf = .library }
         }
         .onChange(of: model.shelf) {
             model.query = ""
@@ -128,11 +149,14 @@ struct LibraryView: View {
             return item.url.deletingLastPathComponent() == folder
         }
         if items.isEmpty {
-            if !model.query.isEmpty { ContentUnavailableView.search(text: model.query) }
-            else {
+            if !model.query.isEmpty {
                 ContentUnavailableView {
-                    Label(model.shelf.title, systemImage: model.shelf.icon)
-                } description: { Text(emptyMessage) }
+                    Label("No matching manga", systemImage: "magnifyingglass")
+                } actions: { Button("Clear Search") { model.query = "" } }
+            } else if model.shelf == .library && model.library.preferences.hideRead {
+                ContentUnavailableView {
+                    Label("All chapters completed", systemImage: "checkmark.circle")
+                } actions: { Button("Show Completed") { model.library.preferences.hideRead = false } }
             }
         } else {
             VStack(spacing: 0) {
@@ -178,17 +202,6 @@ struct LibraryView: View {
                     if let status = model.status { Text(status) }
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 7)
             }
-        }
-    }
-
-    private var emptyMessage: String {
-        switch model.shelf {
-        case .current: "Your unfinished chapters will appear here."
-        case .favorites: "Use the heart on a chapter to keep it here."
-        case .bookmarks: "Press ⌘B while reading to save a page."
-        case .history: "Your recently opened chapters will appear here."
-        case .updates: "Add a manga folder to discover new chapters."
-        default: "No chapters match your filters."
         }
     }
 

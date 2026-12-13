@@ -23,6 +23,7 @@ enum Appearance: String, Codable, CaseIterable, Identifiable {
 }
 
 struct Preferences: Codable {
+    var hiddenShelves: Set<Shelf>?
     var layout = Layout.double
     var rtl = true
     var soloCover = false

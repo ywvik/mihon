@@ -67,17 +67,21 @@ struct BrowseView: View {
             if path.isEmpty {
                 Text("Downloads are saved on this Mac for offline reading. Catalogs are saved when you open them.")
                     .foregroundStyle(.secondary)
-                List {
-                    Section("Saved Catalogs") {
-                        ForEach(model.library.catalogs, id: \.self) { url in
-                            HStack {
-                                Button(url.absoluteString) { fetch(url) }.buttonStyle(.link)
-                                Spacer()
-                                Button("Remove") { model.library.catalogs.removeAll { $0 == url } }
+                if model.library.catalogs.isEmpty {
+                    Button("Back to Library") { model.shelf = .library }
+                } else {
+                    List {
+                        Section("Saved Catalogs") {
+                            ForEach(model.library.catalogs, id: \.self) { url in
+                                HStack {
+                                    Button(url.absoluteString) { fetch(url) }.buttonStyle(.link)
+                                    Spacer()
+                                    Button("Remove") { model.library.catalogs.removeAll { $0 == url } }
+                                }
                             }
                         }
-                    }
-                }.listStyle(.inset)
+                    }.listStyle(.inset)
+                }
             } else {
                 HStack {
                     Button("Back", systemImage: "chevron.left") {
@@ -86,7 +90,8 @@ struct BrowseView: View {
                     }
                     TextField("Filter titles", text: $search).textFieldStyle(.roundedBorder)
                 }
-                List(entries.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { entry in
+                let matches = entries.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+                List(matches) { entry in
                     HStack {
                         Text(entry.title)
                         Spacer()
@@ -99,9 +104,17 @@ struct BrowseView: View {
                         }
                     }.padding(.vertical, 5)
                 }.listStyle(.inset)
-                    .overlay { if entries.isEmpty { Text("No supported books or catalogs here.").foregroundStyle(.secondary) } }
+                    .overlay {
+                        if entries.isEmpty {
+                            Text("No supported books or catalogs here.").foregroundStyle(.secondary)
+                        } else if matches.isEmpty {
+                            Button("Clear Filter") { search = "" }
+                        }
+                    }
             }
-        }.padding(24).onDisappear { request?.cancel() }
+        }
+        .frame(maxWidth: model.library.catalogs.isEmpty && path.isEmpty ? 500 : .infinity)
+        .padding(24).onDisappear { request?.cancel() }
     }
 
     private func visit() {

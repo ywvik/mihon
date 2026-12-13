@@ -3,6 +3,60 @@ import XCTest
 @testable import Mihon
 
 final class ReadingTests: XCTestCase {
+    @MainActor
+    func testSidebarFollowsContentsAndRemembersHiddenShelves() throws {
+        let temp = try ScratchFolder()
+        let model = LibraryModel(home: temp.url)
+        XCTAssertTrue(model.inSidebar(.library))
+        XCTAssertTrue(model.inSidebar(.extensions))
+        let optional = Shelf.collections + [.browse, .updates]
+        XCTAssertTrue(optional.filter(model.inSidebar).isEmpty)
+
+        var item = Chapter(url: temp.url.appendingPathComponent("One.cbz"))
+        item.record(page: 0, count: 8)
+        item.bookmarks.insert(0)
+        item.favorite = true
+        model.library.add([item])
+        model.library.catalogs.append(URL(string: "https://example.org/feed")!)
+        XCTAssertEqual(optional.filter(model.inSidebar), optional)
+        model.shelf = .favorites
+        model.query = "no match"
+        XCTAssertTrue(model.filtered.isEmpty)
+        XCTAssertTrue(model.selectionHasContent)
+        model.setSidebar(.favorites, enabled: false)
+        XCTAssertEqual(model.shelf, .library)
+        model.save()
+
+        let restored = LibraryModel(home: temp.url)
+        XCTAssertFalse(restored.inSidebar(.favorites))
+        restored.setSidebar(.favorites, enabled: true)
+        XCTAssertTrue(restored.inSidebar(.favorites))
+        restored.shelf = .favorites
+        restored.edit(item.id) { $0.favorite = false }
+        XCTAssertFalse(restored.selectionHasContent)
+        XCTAssertFalse(restored.inSidebar(.favorites))
+        restored.edit(item.id) { $0.completed = true }
+        XCTAssertFalse(restored.inSidebar(.current))
+        XCTAssertTrue(restored.inSidebar(.history))
+    }
+
+    @MainActor
+    func testEmptySeriesCanReturnToPopulatedShelf() throws {
+        let temp = try ScratchFolder()
+        let model = LibraryModel(home: temp.url)
+        let first = Chapter(url: temp.url.appendingPathComponent("First/One.cbz"))
+        let second = Chapter(url: temp.url.appendingPathComponent("Second/One.cbz"))
+        model.library.add([first, second])
+        model.selectedSeries = first.url.deletingLastPathComponent()
+        model.library.preferences.hideRead = true
+        XCTAssertTrue(model.selectionHasContent)
+        model.edit(first.id) { $0.completed = true }
+        XCTAssertFalse(model.selectionHasContent)
+        model.selectedSeries = nil
+        XCTAssertTrue(model.selectionHasContent)
+        XCTAssertEqual(model.filtered.map(\.id), [second.id])
+    }
+
     func testDefaultPairingAndWideArtwork() {
         let settings = Preferences()
         XCTAssertEqual(settings.layout, .double)

@@ -27,8 +27,25 @@ final class ExtensionCenter {
     var status: String?
     var busy: Bool { work != nil }
 
-    enum Section: String, CaseIterable {
+    enum Section: String {
         case sources = "Sources", extensions = "Extensions", stores = "Repositories"
+
+        static func available(hasSources: Bool, hasPackages: Bool) -> [Section] {
+            var items = [Section]()
+            if hasSources { items.append(.sources) }
+            if hasPackages { items.append(.extensions) }
+            items.append(.stores)
+            return items
+        }
+    }
+
+    var sections: [Section] {
+        Section.available(hasSources: !sources.isEmpty, hasPackages: !packages.isEmpty)
+    }
+
+    var visibleSection: Section {
+        get { sections.contains(section) ? section : sections[0] }
+        set { section = newValue }
     }
 
     init(home: URL) {
@@ -90,7 +107,7 @@ final class ExtensionCenter {
             try await api.changeStore(url, add: add)
             try await self.reload(api, refresh: true)
             self.storeAddress = ""
-            if add { self.section = .extensions }
+            if add && !self.packages.isEmpty { self.section = .extensions }
             let count = self.stores.count
             let repositories = count == 1 ? "1 repository" : "\(count) repositories"
             self.status = "\(self.packages.count) extensions · \(repositories)"
