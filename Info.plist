@@ -13,6 +13,13 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.books</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>Based on Mihon © 2015 Javier Tomás, © 2024 Mihon Open Source Project. Apache License 2.0. Unofficial macOS port.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>Mihon Extension Store</string>
+            <key>CFBundleURLSchemes</key><array><string>mihon</string><string>tachiyomi</string></array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

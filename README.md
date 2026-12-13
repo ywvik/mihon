@@ -52,7 +52,28 @@ or pinch to zoom. The reader menu includes scaling and background options.
 Right-click a cover to assign categories or mark it read. Set a folder check interval in
 Settings to discover new chapters while the app is running. **Browse** accepts HTTPS links
 to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
-you have permission to read. This version does not run Android extensions or sync external trackers.
+you have permission to read. External tracker sync is not included.
+
+## Extensions
+
+Open **Extensions** with ⇧⌘E. Select **Download & Enable Extensions** if prompted. Mihon verifies
+the 330 MB [Suwayomi Server v2.4.2373](https://github.com/Suwayomi/Suwayomi-Server/releases/tag/v2.4.2373)
+download and extracts its helper and private Java runtime. The native reader works independently.
+The helper listens on this Mac only, requires per-launch authentication and stops on normal quit.
+
+1. Choose **Repositories**, paste a trusted HTTPS store index, then click **Add**.
+   Mihon and Tachiyomi store links also open the repository field for review.
+2. Select **Extensions**, filter by language or name and confirm **Install**. Use the refresh
+   button to check for updates. The menu also accepts compatible local APK and JAR files.
+3. Select **Sources**, choose a language and browse or search. Open a title and choose **Read**
+   to save a chapter and open it, or use the download button to save it for later.
+4. Reopen downloaded chapters from Library even without the helper or a network connection.
+
+Extensions execute third-party code with your account’s permissions. Only use repositories
+and files you trust. No repository is included. Prefer repository packages when available.
+Some APK conversions, Android-only features and sources requiring a browser challenge may
+fail. Unavailable pages keep their place in the reader. Retry from the source’s chapter list.
+The JSON library backup excludes extension packages and the helper database.
 
 Library data and downloads live in `~/Library/Application Support/MihonMac/`. **File → Back Up Library**
 saves paths, history, bookmarks, categories and reading settings as JSON. Back up the actual

@@ -51,6 +51,9 @@ struct BrowseView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Button { model.shelf = .extensions } label: {
+                Label("Browse extension sources", systemImage: "puzzlepiece.extension")
+            }
             Text("Open a catalog or download a book").font(.title2.weight(.semibold))
             HStack {
                 TextField("HTTPS URL for an OPDS 1 catalog, comic archive or PDF", text: $address)

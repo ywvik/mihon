@@ -128,7 +128,12 @@ enum Documents {
         var document: Document
         if url.hasDirectoryPath {
             let entries = try contents(url)
-            let pages = entries.lazy.filter { images.contains($0.pathExtension.lowercased()) }.compactMap(Page.image)
+            let pages = entries.lazy.compactMap { entry -> Page? in
+                if !coverOnly && entry.pathExtension == "mihon-missing" {
+                    return Page(file: entry, size: CGSize(width: 2, height: 3))
+                }
+                return images.contains(entry.pathExtension.lowercased()) ? Page.image(entry) : nil
+            }
             document = Document(pages: Array(pages.prefix(coverOnly ? 1 : Int.max)))
             if let info = entries.first(where: { $0.lastPathComponent.lowercased() == "comicinfo.xml" }),
                let data = try? Data(contentsOf: info) {

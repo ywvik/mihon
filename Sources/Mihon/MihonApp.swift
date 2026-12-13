@@ -18,7 +18,15 @@ struct MihonApp: App {
                 .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
                     model.refreshIfDue()
                 }
-                .onOpenURL { model.add([$0]) }
+                .onOpenURL { url in
+                    if url.isFileURL { model.add([url]) }
+                    else if let address = try? ExtensionStore.address(url.absoluteString) {
+                        model.close()
+                        model.shelf = .extensions
+                        model.extensions.section = .stores
+                        model.extensions.storeAddress = address
+                    }
+                }
                 .preferredColorScheme(model.scheme)
         }
         .defaultSize(width: 1160, height: 820)
@@ -34,7 +42,10 @@ struct MihonApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: LibraryModel?
-    func applicationWillTerminate(_ notification: Notification) { model?.save() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.extensions.stop()
+        model?.save()
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
@@ -72,6 +83,7 @@ struct ReaderCommands: Commands {
     @Bindable var model: LibraryModel
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("Extensions…") { model.close(); model.shelf = .extensions }.keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Add Manga…") { model.choose() }.keyboardShortcut("o")
             Button("Back to Library") { model.close() }
                 .keyboardShortcut("l").disabled(model.active == nil)
@@ -161,7 +173,7 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Add manga or folders", "⌘ O"), ("Back to library", "⌘ L  /  Esc"), ("Check folders for updates", "⌘ R"),
+        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L  /  Esc"), ("Check folders for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),

@@ -1,0 +1,196 @@
+import CryptoKit
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class ExtensionCenter {
+    let runtime: ExtensionRuntime
+    let downloads: URL
+    private(set) var api: ExtensionAPI?
+    private(set) var stores = [ExtensionStore]()
+    private(set) var packages = [SourceExtension]()
+    private(set) var sources = [MangaSource]()
+    private(set) var work: String?
+    private var task: Task<Void, Never>?
+    var error: String?
+    var storeAddress = ""
+    var section = Section.sources
+    var source: MangaSource?
+    var title: OnlineManga?
+    var results = [OnlineManga]()
+    var chapters = [OnlineChapter]()
+    var search = ""
+    var latest = false
+    var nextPage: Int?
+    private var submittedSearch = ""
+    var preferences: [SourcePreference]?
+    var status: String?
+    var busy: Bool { work != nil }
+
+    enum Section: String, CaseIterable {
+        case sources = "Sources", extensions = "Extensions", stores = "Repositories"
+    }
+
+    init(home: URL) {
+        runtime = ExtensionRuntime(home: home.appendingPathComponent("Extensions", isDirectory: true))
+        downloads = home.appendingPathComponent("Downloads/Sources", isDirectory: true)
+    }
+
+    func start(install: Bool = false) {
+        guard !busy, api == nil || !runtime.running else { return }
+        run(install ? "Downloading and verifying the helper…" : "Starting extensions…") {
+            if install { try await self.runtime.install() }
+            self.work = "Starting extensions…"
+            let connection = try await self.runtime.start()
+            self.api = connection
+            try await self.reload(connection)
+        }
+    }
+
+    func run(_ message: String, operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        work = message
+        status = nil
+        error = nil
+        task = Task {
+            defer { work = nil; task = nil }
+            do { try await operation() }
+            catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancel() { task?.cancel() }
+
+    func stop() {
+        cancel()
+        runtime.stop()
+        api = nil
+        backToSources()
+    }
+
+    func reload(_ client: ExtensionAPI, refresh: Bool = false) async throws {
+        let inventory = try await client.inventory(refresh: refresh)
+        let available = try await client.sources()
+        try Task.checkCancellation()
+        stores = inventory.extensionStores.nodes
+        packages = inventory.extensions.nodes.sorted {
+            if $0.isInstalled != $1.isInstalled { return $0.isInstalled }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        sources = available.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if let source, !sources.contains(where: { $0.id == source.id }) { backToSources() }
+    }
+
+    func changeStore(add: Bool, address: String) {
+        guard let api else { return }
+        run(add ? "Loading repository…" : "Removing repository…") {
+            let url = try ExtensionStore.address(address)
+            try await api.changeStore(url, add: add)
+            try await self.reload(api, refresh: true)
+            self.storeAddress = ""
+            if add { self.section = .extensions }
+            self.status = "\(self.packages.count) extensions · \(self.stores.count) repositories"
+        }
+    }
+
+    func change(_ item: SourceExtension, action: ExtensionAPI.Action) {
+        guard let api else { return }
+        run("Updating \(item.name)…") {
+            try await api.changeExtension(item, action: action)
+            try await self.reload(api)
+            let installed = self.packages.first { $0.id == item.id }?.isInstalled == true
+            guard installed == (action != .uninstall) else {
+                throw ReadingError("The helper could not change this extension. Check its compatibility and try again.")
+            }
+            self.status = action == .uninstall ? "Removed \(item.name)" : "\(item.name) is ready in Sources."
+        }
+    }
+
+    func backToSources() {
+        title = nil
+        source = nil
+        search = ""
+        latest = false
+        results = []
+        chapters = []
+        nextPage = nil
+        preferences = nil
+    }
+
+    func browse(_ selected: MangaSource) {
+        backToSources()
+        source = selected
+        fetch()
+    }
+
+    func fetch(more: Bool = false) {
+        guard let api, let source else { return }
+        let page = more ? nextPage ?? 1 : 1
+        if !more { submittedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let query = submittedSearch
+        let showLatest = latest
+        if !more { results = []; nextPage = nil }
+        run("Searching \(source.name)…") {
+            let batch = try await api.manga(source: source, query: query, latest: showLatest, page: page)
+            try Task.checkCancellation()
+            var ids = Set(self.results.map(\.id))
+            self.results.append(contentsOf: batch.mangaList.filter { ids.insert($0.id).inserted })
+            self.nextPage = batch.hasNextPage ? page + 1 : nil
+        }
+    }
+
+    func select(_ manga: OnlineManga) {
+        guard let api else { return }
+        title = manga
+        chapters = []
+        run("Loading chapters…") {
+            let items = try await api.chapters(manga.id)
+            try Task.checkCancellation()
+            self.chapters = items
+        }
+    }
+
+    func download(_ item: OnlineChapter, in model: LibraryModel, open: Bool) {
+        guard let api, let title else { return }
+        run("Preparing chapter…") {
+            let chapter = try await api.chapter(title.id, index: item.index)
+            guard chapter.id == item.id, (1...10000).contains(chapter.pageCount) else {
+                throw ReadingError("No pages found or the chapter list changed. Refresh the series and try again.")
+            }
+            let folder = title.folder(in: self.downloads, chapter: item)
+            let missing = try await api.download(chapter, manga: title.id, folder: folder) { done in
+                self.work = "Downloading \(done) of \(chapter.pageCount) pages…"
+            }
+            try Task.checkCancellation()
+            var saved = Chapter(url: folder, series: title.title)
+            saved.title = item.name
+            saved.author = title.author ?? ""
+            saved.origin = title.origin(for: item)
+            saved.count = chapter.pageCount
+            model.library.add([saved])
+            model.edit(saved.id) { $0.missingPages = missing == 0 ? nil : missing }
+            if open { model.open(saved.id) }
+            self.status = missing == 0 ? "Saved to Library" : "\(missing) pages unavailable. Use Retry to fetch them again."
+        }
+    }
+}
+
+extension OnlineManga {
+    private func key(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func origin(for chapter: OnlineChapter) -> URL {
+        URL(string: "mihon-source://chapter/" + key("\(sourceId)\n\(url)\n\(chapter.url)"))!
+    }
+
+    func folder(in root: URL, chapter: OnlineChapter) -> URL {
+        let name = String(title.prefix(50)).replacingOccurrences(of: "/", with: "-")
+        let safeName = name.isEmpty || name.hasPrefix(".") || name.utf8.count > 220 ? "Manga" : name
+        return root.appendingPathComponent(key("\(sourceId)\n\(url)"), isDirectory: true)
+            .appendingPathComponent(safeName, isDirectory: true)
+            .appendingPathComponent(key(chapter.url), isDirectory: true)
+    }
+}

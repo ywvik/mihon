@@ -19,7 +19,7 @@ struct LibraryView: View {
                         }
                     }
                     Section("Discover") {
-                        ForEach([Shelf.updates, .browse], id: \.self) { shelf in
+                        ForEach([Shelf.updates, .browse, .extensions], id: \.self) { shelf in
                             Label(shelf.title, systemImage: shelf.icon).tag(shelf)
                         }
                     }
@@ -42,7 +42,8 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 172, ideal: 215, max: 300)
         } detail: {
             Group {
-                if model.shelf == .browse { BrowseView(model: model) }
+                if model.shelf == .extensions { ExtensionsView(model: model, center: model.extensions) }
+                else if model.shelf == .browse { BrowseView(model: model) }
                 else { collection.searchable(text: $model.query, prompt: "Search manga") }
             }
             .navigationTitle(model.selectedSeries?.lastPathComponent ?? model.shelf.title)
@@ -55,7 +56,7 @@ struct LibraryView: View {
                         }.keyboardShortcut("[")
                     }
                 }
-                if model.shelf != .browse {
+                if model.shelf != .browse && model.shelf != .extensions {
                     ToolbarItemGroup {
                         Button { model.add(model.library.folders, refresh: true) } label: {
                             Label("Check for New Chapters", systemImage: "arrow.clockwise")
@@ -269,6 +270,7 @@ struct LibraryView: View {
     }
 
     private func detail(_ item: Chapter) -> String {
+        if let count = item.missingPages { return "\(count) unavailable · Retry in Extensions" }
         if item.completed { return "Completed" }
         if item.opened != nil { return "Page \(item.page + 1) of \(item.count)" }
         return "Unread"

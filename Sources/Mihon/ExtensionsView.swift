@@ -1,0 +1,261 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ExtensionsView: View {
+    @Bindable var model: LibraryModel
+    @Bindable var center: ExtensionCenter
+    @State private var filter = ""
+    @State private var language = ""
+    @State private var installedOnly = false
+    @AppStorage("hideMatureExtensions") private var safeOnly = true
+    @State private var confirmation: Confirmation?
+
+    private struct Confirmation: Identifiable {
+        let id = UUID()
+        let title: String
+        let message: String
+        let button: String
+        let action: () -> Void
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let api = center.api {
+                HStack {
+                    Picker("Extensions", selection: $center.section) {
+                        ForEach(ExtensionCenter.Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 400)
+                    Spacer()
+                    Button {
+                        center.run("Refreshing repositories…") {
+                            try await center.reload(api, refresh: true)
+                            center.status = "\(center.packages.count) extensions · \(center.packages.filter(\.hasUpdate).count) updates"
+                        }
+                    } label: { Image(systemName: "arrow.clockwise") }.help("Check for updates")
+                    Menu {
+                        Button("Install from File…") { chooseFile(api) }
+                        Toggle("Hide mature sources", isOn: $safeOnly)
+                        Divider()
+                        Button("Stop Extension Helper") { center.stop() }
+                    } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                }.padding(16).disabled(center.busy)
+                Divider()
+                Group {
+                    switch center.section {
+                    case .stores: repositories
+                    case .extensions: packages
+                    case .sources:
+                        if let source = center.source {
+                            SourceView(model: model, center: center, source: source, api: api)
+                        } else { sources }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(center.busy)
+            } else {
+                ContentUnavailableView {
+                    Label("Manga Extensions", systemImage: "puzzlepiece.extension")
+                } description: {
+                    Text("Browse and read from compatible Mihon sources. Suwayomi runs locally on this Mac and stops when you quit Mihon.")
+                    if !center.runtime.installed {
+                        Text("The one-time helper download is about 330 MB. No Android SDK or separate Java installation is required.")
+                    }
+                } actions: {
+                    Button(center.runtime.installed ? "Start Extensions" : "Download & Enable Extensions") {
+                        center.start(install: !center.runtime.installed)
+                    }.buttonStyle(.borderedProminent).disabled(center.busy)
+                    Link("About Suwayomi", destination: URL(string: "https://github.com/Suwayomi/Suwayomi-Server")!)
+                }
+            }
+            if let work = center.work {
+                Divider()
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(work)
+                    Spacer()
+                    Button("Cancel") { center.cancel() }
+                }.padding(12)
+            } else if let status = center.status {
+                Divider()
+                Text(status).font(.callout).foregroundStyle(.secondary).padding(10)
+            }
+        }
+        .onAppear { if center.runtime.installed && center.api == nil { center.start() } }
+        .onChange(of: center.section) {
+            filter = ""
+            language = ""
+        }
+        .alert("Extensions", isPresented: Binding(get: { center.error != nil }, set: { _ in center.error = nil })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(center.error ?? "") }
+        .alert(confirmation?.title ?? "", isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+               presenting: confirmation) { item in
+            Button(item.button) { item.action() }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in Text(item.message) }
+    }
+
+    private var repositories: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add an extension repository").font(.title3.bold())
+            HStack {
+                TextField("HTTPS repository URL or Mihon link", text: $center.storeAddress)
+                    .textFieldStyle(.roundedBorder).onSubmit { addRepository() }
+                Button("Add") { addRepository() }.buttonStyle(.borderedProminent).disabled(center.storeAddress.isEmpty)
+            }
+            Text("Use a trusted store index, repo.json or index.min.json link. Adding a repository lists its extensions. You choose which ones to install.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            List(center.stores) { store in
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(store.name).font(.headline)
+                        Text(store.indexUrl).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        if !store.signingKey.isEmpty {
+                            Text("Reported key · \(store.signingKey)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        }
+                    }
+                    Spacer()
+                    Button("Remove") {
+                        confirmation = Confirmation(title: "Remove \(store.name)?",
+                            message: "Installed extensions and downloaded chapters will stay on this Mac.", button: "Remove") {
+                            center.changeStore(add: false, address: store.indexUrl)
+                        }
+                    }
+                }.padding(.vertical, 8)
+            }.listStyle(.inset)
+        }.padding(20)
+    }
+
+    private func addRepository() {
+        guard !center.storeAddress.isEmpty else { return }
+        installedOnly = false
+        center.changeStore(add: true, address: center.storeAddress)
+    }
+
+    private func searchBar(_ languages: [String]) -> some View {
+        HStack {
+            TextField("Filter by name", text: $filter).textFieldStyle(.roundedBorder)
+            Picker("Language", selection: $language) {
+                Text("All languages").tag("")
+                ForEach(Set(languages).sorted(), id: \.self) { code in
+                    Text(code == "all" ? "Multilingual" : Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
+                }
+            }.labelsHidden().frame(width: 146)
+            if center.section == .extensions { Toggle("Installed", isOn: $installedOnly) }
+        }.padding(.horizontal, 16).padding(.top, 12)
+    }
+
+    private var packages: some View {
+        let matches = center.packages.filter { item in
+            (!installedOnly || item.isInstalled) && (language.isEmpty || item.lang == language)
+                && (!safeOnly || item.isInstalled || item.contentWarning == "SAFE")
+                && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter) || item.id.localizedCaseInsensitiveContains(filter))
+        }
+        return VStack {
+            searchBar(center.packages.map(\.lang))
+            HStack {
+                Text("\(matches.count) extensions").foregroundStyle(.secondary)
+                Spacer()
+                Toggle("Hide mature sources", isOn: $safeOnly).toggleStyle(.switch).controlSize(.small)
+            }.padding(.horizontal, 18)
+            if center.packages.isEmpty { empty }
+            else if matches.isEmpty { ContentUnavailableView.search(text: filter) }
+            else {
+                List(matches) { item in
+                    HStack(spacing: 12) {
+                        Image(systemName: item.isInstalled ? "checkmark.circle.fill" : "puzzlepiece.extension")
+                            .font(.title2).foregroundStyle(item.isInstalled ? Color.green : .secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.name).font(.headline)
+                            Text([item.lang.uppercased(), item.versionName, repoName(item), item.isObsolete ? "Obsolete" : ""]
+                                .filter { !$0.isEmpty }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if item.hasUpdate { Button("Update") { confirm(item, .update) } }
+                        if item.isInstalled { Button("Uninstall") { confirm(item, .uninstall) } }
+                        else { Button("Install") { confirm(item, .install) } }
+                    }.padding(.vertical, 6)
+                }.listStyle(.inset)
+            }
+        }
+    }
+
+    private var sources: some View {
+        let matches = center.sources.filter { item in
+            (language.isEmpty || language == item.lang) && (!safeOnly || !item.isNsfw)
+                && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter))
+        }
+        return VStack {
+            if center.sources.isEmpty { empty }
+            else {
+                searchBar(center.sources.map(\.lang))
+                if matches.isEmpty { ContentUnavailableView.search(text: filter) }
+                List(matches) { source in
+                    Button { Task { @MainActor in center.browse(source) } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "books.vertical").font(.title2).foregroundStyle(.tint)
+                            Text(source.name).font(.headline)
+                            Text(source.lang.uppercased()).foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.padding(.vertical, 10).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }.listStyle(.inset)
+            }
+        }
+    }
+
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("No sources installed", systemImage: "books.vertical")
+        } description: {
+            Text("Install a source from a repository or a local APK or JAR file.")
+        } actions: {
+            Button(center.stores.isEmpty ? "Add Repository" : "Browse Extensions") {
+                center.section = center.stores.isEmpty ? .stores : .extensions
+                installedOnly = false
+            }.buttonStyle(.borderedProminent)
+            if let api = center.api { Button("Install from File…") { chooseFile(api) } }
+        }
+    }
+
+    private func repoName(_ item: SourceExtension) -> String {
+        center.stores.first { $0.id == item.storeIndexUrl }?.name ?? item.storeIndexUrl ?? "Local file"
+    }
+
+    private func confirm(_ item: SourceExtension, _ action: ExtensionAPI.Action) {
+        let verb = action.rawValue.capitalized
+        let message = action == .uninstall ? "Your downloaded chapters will stay in the library." :
+            "\(repoName(item))\n\(item.pkgName)\n\nExtensions run third-party code with your Mac account’s permissions. Only install code you trust."
+        confirmation = Confirmation(title: "\(verb) \(item.name)?", message: message, button: verb) {
+            center.change(item, action: action)
+        }
+    }
+
+    private func chooseFile(_ api: ExtensionAPI) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["apk", "jar"].compactMap { UTType(filenameExtension: $0) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let match = center.packages.first(where: { $0.matchesAPK(url) }) {
+            confirmation = Confirmation(title: "Use the repository version of \(match.name)?",
+                message: "The filename matches \(match.pkgName) in \(repoName(match)). Its desktop package avoids APK conversion. This runs third-party code with your account’s permissions.",
+                button: match.isInstalled ? "Show Installed" : "Install from Repository") {
+                    if match.isInstalled {
+                        center.section = .extensions
+                        installedOnly = true
+                    } else { center.change(match, action: .install) }
+                }
+            return
+        }
+        confirmation = Confirmation(title: "Install \(url.lastPathComponent)?",
+            message: "This runs third-party code with your Mac account’s permissions. Only install files you trust.", button: "Install") {
+            center.run("Installing extension…") {
+                do { try await api.installFile(url) }
+                catch {
+                    throw ReadingError("Could not install this file. Some APKs cannot run on macOS. Try the extension’s repository or its compatible JAR file.")
+                }
+                try await center.reload(api)
+                center.section = .sources
+            }
+        }
+    }
+}

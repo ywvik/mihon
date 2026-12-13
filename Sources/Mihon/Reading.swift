@@ -83,6 +83,7 @@ struct Chapter: Identifiable, Codable {
     var categories = Set<String>()
     var bookmarks = Set<Int>()
     var origin: URL?
+    var missingPages: Int?
 
     init(url: URL, series: String = "") {
         self.url = url.standardizedFileURL
@@ -99,7 +100,7 @@ struct Chapter: Identifiable, Codable {
         count = total
         page = min(max(0, index), max(0, total - 1))
         opened = Date()
-        if page == total - 1 { completed = true }
+        if page == total - 1 && missingPages == nil { completed = true }
     }
 }
 

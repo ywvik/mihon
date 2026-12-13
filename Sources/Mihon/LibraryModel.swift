@@ -3,7 +3,7 @@ import Observation
 import UniformTypeIdentifiers
 
 enum Shelf: Hashable {
-    case library, current, favorites, history, bookmarks, updates, browse, category(String)
+    case library, current, favorites, history, bookmarks, updates, browse, extensions, category(String)
 
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum Shelf: Hashable {
         case .bookmarks: "Bookmarks"
         case .updates: "Updates"
         case .browse: "Browse"
+        case .extensions: "Extensions"
         case .category(let name): name
         }
     }
@@ -27,6 +28,7 @@ enum Shelf: Hashable {
         case .bookmarks: "bookmark"
         case .updates: "sparkles"
         case .browse: "globe"
+        case .extensions: "puzzlepiece.extension"
         case .category: "folder"
         }
     }
@@ -40,6 +42,7 @@ enum Ordering: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class LibraryModel {
     nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
+    let extensions: ExtensionCenter
     private let storage: URL
     var library = Library() {
         didSet {
@@ -70,6 +73,7 @@ final class LibraryModel {
     private var saveTask: Task<Void, Never>?
 
     init(home: URL = LibraryModel.home) {
+        extensions = ExtensionCenter(home: home)
         storage = home.appendingPathComponent("Library.json")
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -112,7 +116,7 @@ final class LibraryModel {
             case .category(let name): return item.categories.contains(name)
             case .library: return !library.preferences.hideRead || !item.completed
             case .updates: return true
-            case .browse: return false
+            case .browse, .extensions: return false
             }
         }.sorted { first, second in
             switch ordering {
@@ -263,7 +267,7 @@ final class LibraryModel {
     }
 
     private func markLastSpread() {
-        if let active, let count = document?.pages.count, visible.contains(count - 1) {
+        if let active, current?.missingPages == nil, let count = document?.pages.count, visible.contains(count - 1) {
             edit(active) { $0.completed = true }
         }
     }

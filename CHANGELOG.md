@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add trusted extension repositories, manage compatible sources and save chapters for offline reading.
+
 - Open comic archives, PDFs and image folders from Finder, or drop them into the library.
 - Read two pages side by side by default. Wide artwork fills a spread on its own.
 - Switch reading direction, page pairing, single-page view or continuous scrolling.
