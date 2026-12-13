@@ -101,6 +101,20 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(prefs.map(\.props.value), ["true", "EN", "[\"en\",\"ja\"]"])
     }
 
+    func testExtensionLogosUseTheHelperAndRejectInvalidPackageNames() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let bytes = try await api.icon("example.first")
+        XCTAssertNotNil(NSImage(data: bytes))
+        for invalid in ["", "..", "../source/list", "https://example.org/icon"] {
+            do {
+                _ = try await api.icon(invalid)
+                XCTFail("Accepted an invalid package identifier")
+            } catch is ReadingError {}
+        }
+    }
+
     func testDownloadAndRetryPreserveOrder() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]

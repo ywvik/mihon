@@ -2,10 +2,10 @@
 
 ## Unreleased
 
+- See source logos in the extension catalog and your installed sources.
 - Open an installed extension directly or choose its language from the Open menu.
 - Retry a source that won’t load, or open its website inside Mihon for sites that need a browser.
 - Click a repository to browse its extensions. Choose All Extensions to see every repository again.
-
 - Collections and sources appear when they have content. Choose which collections to show, open catalogs and manage repositories from the sidebar’s Settings menu.
 - Clear filters when a search finds nothing, or retry a chapter list that didn’t load.
 - Add the Keiyoushi repository with one click in Extensions → Repositories.

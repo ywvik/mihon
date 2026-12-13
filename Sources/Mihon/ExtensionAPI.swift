@@ -191,6 +191,14 @@ struct ExtensionAPI {
         _ = try await request("v1/source/list")
     }
 
+    func icon(_ package: String) async throws -> Data {
+        guard !package.isEmpty, package != ".", package != "..",
+              package.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }) else {
+            throw ReadingError("Invalid extension identifier.")
+        }
+        return try await request("v1/extension/icon/\(package)")
+    }
+
     func manga(source: MangaSource, query: String, latest: Bool, page: Int) async throws -> MangaResults {
         let path = "v1/source/\(source.id)/"
         let data: Data

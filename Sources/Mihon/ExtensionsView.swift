@@ -47,11 +47,11 @@ struct ExtensionsView: View {
                 Group {
                     switch center.visibleSection {
                     case .stores: repositories
-                    case .extensions: packages
+                    case .extensions: packages(api)
                     case .sources:
                         if let source = center.source {
                             SourceView(model: model, center: center, source: source, api: api)
-                        } else { sources }
+                        } else { sources(api) }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(center.busy)
             } else {
@@ -192,7 +192,7 @@ struct ExtensionsView: View {
         }.padding(.horizontal, 16).padding(.top, 12)
     }
 
-    private var packages: some View {
+    private func packages(_ api: ExtensionAPI) -> some View {
         let catalog = center.catalog
         let matches = catalog.filter { item in
             (!installedOnly || item.isInstalled) && (language.isEmpty || item.lang == language)
@@ -223,7 +223,7 @@ struct ExtensionsView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(matches) { item in
-                            packageRow(item)
+                            packageRow(item, api: api)
                             Divider()
                         }
                     }.padding(.horizontal, 18)
@@ -234,10 +234,9 @@ struct ExtensionsView: View {
         }
     }
 
-    private func packageRow(_ item: SourceExtension) -> some View {
+    private func packageRow(_ item: SourceExtension, api: ExtensionAPI) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: item.isInstalled ? "checkmark.circle.fill" : "puzzlepiece.extension")
-                .font(.title2).foregroundStyle(item.isInstalled ? Color.green : .secondary)
+            ExtensionIcon(package: item.pkgName, api: api)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).font(.headline)
                 Text([item.lang.uppercased(), item.versionName, repoName(item), item.isObsolete ? "Obsolete" : ""]
@@ -268,7 +267,7 @@ struct ExtensionsView: View {
         }
     }
 
-    private var sources: some View {
+    private func sources(_ api: ExtensionAPI) -> some View {
         let matches = center.sources.filter { item in
             (language.isEmpty || language == item.lang) && (!safeOnly || item.contentWarning == "SAFE")
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter))
@@ -280,7 +279,7 @@ struct ExtensionsView: View {
                 List(matches) { source in
                     Button { Task { @MainActor in center.browse(source) } } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "books.vertical").font(.title2).foregroundStyle(.tint)
+                            ExtensionIcon(package: source.package.pkgName, api: api)
                             Text(source.name).font(.headline)
                             Text(source.lang.uppercased()).foregroundStyle(.secondary)
                             Spacer()
