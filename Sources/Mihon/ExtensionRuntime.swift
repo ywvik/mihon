@@ -85,7 +85,7 @@ final class ExtensionRuntime {
                 guard runtime.isRunning else { break }
                 try await Task.sleep(for: .milliseconds(250))
                 do {
-                    _ = try await api.sources()
+                    try await api.checkConnection()
                     connection = api
                     return api
                 } catch let error as URLError where error.code == .cannotConnectToHost {

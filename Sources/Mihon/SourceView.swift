@@ -7,6 +7,7 @@ struct SourceView: View {
     let api: ExtensionAPI
     @State private var chapterQuery = ""
     @State private var ascending = false
+    @State private var showingWebsite = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -22,7 +23,7 @@ struct SourceView: View {
                     Spacer()
                     Button { center.select(title) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh chapters")
                 } else {
-                    Text(source.name).font(.headline)
+                    Text(source.name).font(.headline).lineLimit(1)
                     Spacer()
                     if source.supportsLatest {
                         Picker("Browse", selection: $center.latest) {
@@ -39,11 +40,18 @@ struct SourceView: View {
                         } label: { Label("Settings", systemImage: "gearshape") }
                     }
                 }
+                if source.website != nil && center.sourceFailure == nil {
+                    Button { showingWebsite = true } label: { Image(systemName: "globe") }
+                        .help("Open the source website")
+                }
             }
             if let title = center.title { chapterList(title) }
             else { titles }
         }
         .padding(16)
+        .sheet(isPresented: $showingWebsite) {
+            if let url = source.website { SourceWebsite(url: url) }
+        }
         .sheet(isPresented: Binding(get: { center.preferences != nil }, set: { if !$0 { center.preferences = nil } })) {
             SourcePreferencesView(center: center, source: source)
         }
@@ -73,7 +81,20 @@ struct SourceView: View {
                 }.padding(.vertical, 10)
                 if center.nextPage != nil { Button("Load More") { center.fetch(more: true) } }
             }.overlay {
-                if center.results.isEmpty && !center.busy { ContentUnavailableView.search(text: center.search) }
+                if let failure = center.sourceFailure {
+                    ContentUnavailableView {
+                        Label("Can’t load \(source.name)", systemImage: "globe")
+                    } description: {
+                        Text(failure)
+                    } actions: {
+                        Button("Retry") { center.fetch() }
+                        if source.website != nil {
+                            Button("Open Website") { showingWebsite = true }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else if center.results.isEmpty && !center.busy {
+                    ContentUnavailableView.search(text: center.search)
+                }
             }
         }
     }

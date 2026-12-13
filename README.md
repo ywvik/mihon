@@ -68,10 +68,12 @@ download and extracts its helper and private Java runtime. The native reader wor
 The helper listens on this Mac only, requires per-launch authentication and stops on normal quit.
 
 1. Choose **Repositories** and click **Add Keiyoushi**, or paste a trusted HTTPS store index and click **Add**.
+   Click a saved repository to browse just its extensions. **All Extensions** clears that filter.
    Mihon and Tachiyomi store links also open the repository field for review.
 2. Select **Extensions**, filter by language or name and confirm **Install**. Use the refresh
    button to check for updates. The menu also accepts compatible local APK and JAR files.
-3. **Sources** appears once you install a source. Choose a language and browse or search. Open a title and choose **Read**
+3. After installation, select a source in **Sources** or choose **Open** on the installed extension.
+   For multilingual extensions, choose the language from the **Open** menu. Open a title and choose **Read**
    to save a chapter and open it, or use the download button to save it for later.
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 
@@ -79,7 +81,9 @@ Extensions execute third-party code with your account’s permissions. Only use 
 and files you trust. Adding a repository lists its extensions without installing them.
 Prefer repository packages when available.
 Some APK conversions, Android-only features and sources requiring a browser challenge may
-fail. Unavailable pages keep their place in the reader. Retry from the source’s chapter list.
+fail. If a catalog won't load, use **Retry** or **Open Website** when available. The website opens
+inside Mihon and uses its own session. Reading there doesn't add chapters to the offline library.
+Unavailable pages keep their place in the reader. Retry from the source’s chapter list.
 The JSON library backup excludes extension packages and the helper database.
 
 Library data and downloads live in `~/Library/Application Support/MihonMac/`. **File → Back Up Library**

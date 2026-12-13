@@ -59,8 +59,7 @@ struct SourcePreferencesView: View {
                         for (position, value) in edits {
                             try await api.changePreference(source, position: position, value: value)
                         }
-                        center.results = try await api.manga(source: source, query: center.search,
-                                                            latest: center.latest, page: 1).mangaList
+                        try await center.loadTitles(api, source: source)
                     }
                 }.keyboardShortcut(.defaultAction)
             }

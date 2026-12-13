@@ -30,6 +30,31 @@ final class ExtensionTests: XCTestCase {
         XCTAssertNil(center.selectedStore)
     }
 
+    @MainActor
+    func testInstalledPackageOwnsItsLanguagesAndRecoversAfterUnreadableResponse() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureInventory.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let folder = try ScratchFolder()
+        let center = ExtensionCenter(home: folder.url)
+        try await center.reload(api)
+        let installed = try XCTUnwrap(center.packages.first(where: \.isInstalled))
+        let other = try XCTUnwrap(center.packages.first { !$0.isInstalled })
+        let languages = center.sources(for: installed)
+        XCTAssertEqual(languages.map(\.lang), ["en", "fr"])
+        XCTAssertTrue(center.sources(for: other).isEmpty)
+        let english = try XCTUnwrap(languages.first)
+        XCTAssertEqual(english.website?.host, "example.org")
+        XCTAssertNil(languages.last?.website)
+        try await center.loadTitles(api, source: english)
+        XCTAssertTrue(center.sourceFailure?.contains("browser verification") == true)
+        XCTAssertTrue(center.results.isEmpty)
+        center.search = "Example"
+        try await center.loadTitles(api, source: english)
+        XCTAssertNil(center.sourceFailure)
+        XCTAssertEqual(center.results.map(\.title), ["Example"])
+    }
+
     func testStoreLinks() throws {
         let index = "https://example.org/store/index.min.json"
         XCTAssertEqual(try ExtensionStore.address("  \(index)\n"), index)
@@ -137,12 +162,30 @@ private final class FixtureInventory: URLProtocol {
             {"name":"Example","pkgName":"example.second","versionName":"1","lang":"en","contentWarning":"SAFE",
              "storeIndexUrl":"https://example.org/two","isInstalled":false,"hasUpdate":false,"isObsolete":false}
           ]},
-          "sources":{"nodes":[]}
+          "sources":{"nodes":[
+            {"id":"1","name":"Example","lang":"en","supportsLatest":false,"isConfigurable":true,
+             "contentWarning":"SAFE","homeUrl":"https://example.org","package":{"pkgName":"example.first"}},
+            {"id":"2","name":"Example","lang":"fr","supportsLatest":true,"isConfigurable":false,
+             "contentWarning":"SAFE","homeUrl":"file:///tmp/example","package":{"pkgName":"example.first"}}
+          ]}
         }}
         """
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let status: Int
+        let data: String
+        switch url.path {
+        case "/api/graphql":
+            status = 200
+            data = body
+        case "/api/v1/source/1/search":
+            status = 200
+            data = #"{"mangaList":[{"id":1,"title":"Example","sourceId":"1","url":"/one"}],"hasNextPage":false}"#
+        default:
+            status = 500
+            data = "Expected start of the object '{', but had 'EOF' instead at path: $"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((url.path == "/api/graphql" ? body : "[]").utf8))
+        client?.urlProtocol(self, didLoad: Data(data.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 

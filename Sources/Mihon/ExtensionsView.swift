@@ -245,14 +245,32 @@ struct ExtensionsView: View {
             }
             Spacer()
             if item.hasUpdate { Button("Update") { confirm(item, .update) } }
-            if item.isInstalled { Button("Uninstall") { confirm(item, .uninstall) } }
-            else { Button("Install") { confirm(item, .install) } }
+            if item.isInstalled {
+                openButton(item)
+                Button("Uninstall") { confirm(item, .uninstall) }
+            } else { Button("Install") { confirm(item, .install) } }
         }.padding(.vertical, 9)
+    }
+
+    @ViewBuilder private func openButton(_ item: SourceExtension) -> some View {
+        let registered = center.sources(for: item)
+        let available = registered.filter { !safeOnly || $0.contentWarning == "SAFE" }
+        if available.count == 1, let only = available.first {
+            Button("Open") { center.browse(only) }
+        } else if !available.isEmpty {
+            Menu("Open") {
+                ForEach(available) { option in
+                    Button("\(option.name) · \(option.lang.uppercased())") { center.browse(option) }
+                }
+            }.fixedSize()
+        } else {
+            Text(registered.isEmpty ? "No sources" : "Hidden by filter").foregroundStyle(.secondary)
+        }
     }
 
     private var sources: some View {
         let matches = center.sources.filter { item in
-            (language.isEmpty || language == item.lang) && (!safeOnly || !item.isNsfw)
+            (language.isEmpty || language == item.lang) && (!safeOnly || item.contentWarning == "SAFE")
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter))
         }
         return VStack {
@@ -278,8 +296,11 @@ struct ExtensionsView: View {
         ContentUnavailableView {
             Label("No matches", systemImage: "magnifyingglass")
         } actions: {
-            if !filter.isEmpty || !language.isEmpty || installedOnly {
+            if !filter.isEmpty || !language.isEmpty || (center.visibleSection == .extensions && installedOnly) {
                 Button("Clear Filters") { filter = ""; language = ""; installedOnly = false }
+            } else if center.visibleSection == .sources && safeOnly {
+                Text("The current content filter hides these sources.").foregroundStyle(.secondary)
+                Button("Browse Extensions") { center.showExtensions() }
             } else {
                 Button("Manage Repositories") { center.section = .stores }
             }
@@ -322,6 +343,7 @@ struct ExtensionsView: View {
                     throw ReadingError("Could not install this file. Some APKs cannot run on macOS. Try the extension’s repository or its compatible JAR file.")
                 }
                 try await center.reload(api)
+                center.backToSources()
                 center.section = .sources
             }
         }

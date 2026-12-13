@@ -30,9 +30,11 @@ final class ExtensionCenter {
         section = .extensions
         status = nil
     }
+
     var source: MangaSource?
     var title: OnlineManga?
     var results = [OnlineManga]()
+    var sourceFailure: String?
     var chapters = [OnlineChapter]()
     var search = ""
     var latest = false
@@ -104,7 +106,6 @@ final class ExtensionCenter {
 
     func reload(_ client: ExtensionAPI, refresh: Bool = false) async throws {
         let inventory = try await client.inventory(refresh: refresh)
-        let available = try await client.sources()
         try Task.checkCancellation()
         stores = inventory.extensionStores.nodes
         if let selectedStore, !stores.contains(where: { $0.id == selectedStore.id }) {
@@ -114,7 +115,10 @@ final class ExtensionCenter {
             if $0.isInstalled != $1.isInstalled { return $0.isInstalled }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        sources = available.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        sources = inventory.sources.nodes.filter { $0.id != "0" }.sorted {
+            if $0.name == $1.name { return $0.lang < $1.lang }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
         if let source, !sources.contains(where: { $0.id == source.id }) { backToSources() }
     }
 
@@ -141,8 +145,21 @@ final class ExtensionCenter {
             guard installed == (action != .uninstall) else {
                 throw ReadingError("The helper could not change this extension. Check its compatibility and try again.")
             }
-            self.status = action == .uninstall ? "Removed \(item.name)" : "\(item.name) is ready in Sources."
+            if action == .uninstall {
+                self.status = "Removed \(item.name)"
+            } else {
+                guard !self.sources(for: item).isEmpty else {
+                    throw ReadingError("\(item.name) installed but provided no usable sources. Check for an update or reinstall the extension.")
+                }
+                self.backToSources()
+                self.section = .sources
+                self.status = "Select a \(item.name) source to start browsing."
+            }
         }
+    }
+
+    func sources(for item: SourceExtension) -> [MangaSource] {
+        sources.filter { $0.package.pkgName == item.pkgName }
     }
 
     func backToSources() {
@@ -151,6 +168,7 @@ final class ExtensionCenter {
         search = ""
         latest = false
         results = []
+        sourceFailure = nil
         chapters = []
         nextPage = nil
         preferences = nil
@@ -158,24 +176,38 @@ final class ExtensionCenter {
 
     func browse(_ selected: MangaSource) {
         backToSources()
+        section = .sources
         source = selected
         fetch()
     }
 
     func fetch(more: Bool = false) {
         guard let api, let source else { return }
+        run("Searching \(source.name)…") {
+            try await self.loadTitles(api, source: source, more: more)
+        }
+    }
+
+    func loadTitles(_ api: ExtensionAPI, source: MangaSource, more: Bool = false) async throws {
         let page = more ? nextPage ?? 1 : 1
         if !more { submittedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines) }
         let query = submittedSearch
         let showLatest = latest
+        sourceFailure = nil
         if !more { results = []; nextPage = nil }
-        run("Searching \(source.name)…") {
-            let batch = try await api.manga(source: source, query: query, latest: showLatest, page: page)
+        let batch: MangaResults
+        do {
+            batch = try await api.manga(source: source, query: query, latest: showLatest, page: page)
+        } catch {
             try Task.checkCancellation()
-            var ids = Set(self.results.map(\.id))
-            self.results.append(contentsOf: batch.mangaList.filter { ids.insert($0.id).inserted })
-            self.nextPage = batch.hasNextPage ? page + 1 : nil
+            if more { throw error }
+            sourceFailure = source.browseFailure(error)
+            return
         }
+        try Task.checkCancellation()
+        var ids = Set(results.map(\.id))
+        results.append(contentsOf: batch.mangaList.filter { ids.insert($0.id).inserted })
+        nextPage = batch.hasNextPage ? page + 1 : nil
     }
 
     func select(_ manga: OnlineManga) {

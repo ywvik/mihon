@@ -45,12 +45,29 @@ struct SourceExtension: Identifiable, Decodable {
 }
 
 struct MangaSource: Identifiable, Decodable {
+    struct Package: Decodable { let pkgName: String }
     let id: String
     let name: String
     let lang: String
     let supportsLatest: Bool
     let isConfigurable: Bool
-    let isNsfw: Bool
+    let contentWarning: String
+    let package: Package
+    let homeUrl: String?
+
+    var website: URL? {
+        guard let homeUrl, let url = URL(string: homeUrl), url.scheme == "https",
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    func browseFailure(_ problem: Error) -> String {
+        let message = problem.localizedDescription
+        if problem is DecodingError || message.contains("JSON input:") || message.contains("Expected start of") {
+            return "The site didn’t return a readable catalog. It may require browser verification or a sign-in."
+        }
+        return message
+    }
 }
 
 struct OnlineManga: Identifiable, Decodable {
@@ -80,6 +97,7 @@ struct ExtensionInventory: Decodable {
     struct Nodes<T: Decodable>: Decodable { let nodes: [T] }
     let extensions: Nodes<SourceExtension>
     let extensionStores: Nodes<ExtensionStore>
+    let sources: Nodes<MangaSource>
 }
 
 struct ExtensionAPI {
@@ -132,6 +150,7 @@ struct ExtensionAPI {
         if refresh { _ = try await graph("mutation { fetchExtensions(input:{}) { extensionStores { name } } }") }
         let data = try await graph("""
             { extensionStores { nodes { name indexUrl signingKey } }
+              sources { nodes { id name lang supportsLatest isConfigurable contentWarning homeUrl package: extension { pkgName } } }
               extensions { nodes { name pkgName versionName lang contentWarning storeIndexUrl apkUrl jarUrl isInstalled hasUpdate isObsolete } } }
             """)
         struct Result: Decodable { let data: ExtensionInventory }
@@ -168,8 +187,8 @@ struct ExtensionAPI {
         _ = try await request("v1/extension/install", body: body, type: "multipart/form-data; boundary=\(boundary)")
     }
 
-    func sources() async throws -> [MangaSource] {
-        try JSONDecoder().decode([MangaSource].self, from: await request("v1/source/list")).filter { $0.id != "0" }
+    func checkConnection() async throws {
+        _ = try await request("v1/source/list")
     }
 
     func manga(source: MangaSource, query: String, latest: Bool, page: Int) async throws -> MangaResults {
