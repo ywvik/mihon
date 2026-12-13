@@ -91,7 +91,9 @@ final class ExtensionCenter {
             try await self.reload(api, refresh: true)
             self.storeAddress = ""
             if add { self.section = .extensions }
-            self.status = "\(self.packages.count) extensions · \(self.stores.count) repositories"
+            let count = self.stores.count
+            let repositories = count == 1 ? "1 repository" : "\(count) repositories"
+            self.status = "\(self.packages.count) extensions · \(repositories)"
         }
     }
 

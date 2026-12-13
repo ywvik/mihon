@@ -103,6 +103,15 @@ struct ExtensionsView: View {
             }
             Text("Use a trusted store index, repo.json or index.min.json link. Adding a repository lists its extensions. You choose which ones to install.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !center.stores.contains(where: { $0.indexUrl == ExtensionStore.keiyoushiIndex }) {
+                HStack {
+                    Button("Add Keiyoushi") {
+                        installedOnly = false
+                        center.changeStore(add: true, address: ExtensionStore.keiyoushiIndex)
+                    }
+                    Text("github.com/keiyoushi/extensions").foregroundStyle(.secondary)
+                }
+            }
             List(center.stores) { store in
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {

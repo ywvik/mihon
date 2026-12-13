@@ -1,5 +1,9 @@
 # Mihon for Mac
 
+## Unreleased
+
+- Add the Keiyoushi repository with one click in Extensions → Repositories.
+
 ## 0.2.0
 
 - Resume recent series from the library, browse page thumbnails and use compact reading controls.

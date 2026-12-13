@@ -1,6 +1,8 @@
 import Foundation
 
 struct ExtensionStore: Decodable, Identifiable {
+    static let keiyoushiIndex = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
+
     let name: String
     let indexUrl: String
     let signingKey: String

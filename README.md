@@ -64,7 +64,7 @@ the 330 MB [Suwayomi Server v2.4.2373](https://github.com/Suwayomi/Suwayomi-Serv
 download and extracts its helper and private Java runtime. The native reader works independently.
 The helper listens on this Mac only, requires per-launch authentication and stops on normal quit.
 
-1. Choose **Repositories**, paste a trusted HTTPS store index, then click **Add**.
+1. Choose **Repositories** and click **Add Keiyoushi**, or paste a trusted HTTPS store index and click **Add**.
    Mihon and Tachiyomi store links also open the repository field for review.
 2. Select **Extensions**, filter by language or name and confirm **Install**. Use the refresh
    button to check for updates. The menu also accepts compatible local APK and JAR files.
@@ -73,7 +73,8 @@ The helper listens on this Mac only, requires per-launch authentication and stop
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 
 Extensions execute third-party code with your account’s permissions. Only use repositories
-and files you trust. No repository is included. Prefer repository packages when available.
+and files you trust. Adding a repository lists its extensions without installing them.
+Prefer repository packages when available.
 Some APK conversions, Android-only features and sources requiring a browser challenge may
 fail. Unavailable pages keep their place in the reader. Retry from the source’s chapter list.
 The JSON library backup excludes extension packages and the helper database.
