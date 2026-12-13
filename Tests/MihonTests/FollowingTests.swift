@@ -32,6 +32,24 @@ final class FollowingTests: XCTestCase {
         XCTAssertFalse(restored.inSidebar(.updates))
     }
 
+    func testChangeSourceTransfersOnlyUnambiguousProgress() throws {
+        var library = Library()
+        let next = OnlineManga(id: 8, title: "River", author: nil, description: nil, sourceId: "10", url: "/river")
+        let entry = FollowedSeries(manga: manga, source: "A", chapters: [chapter(1), chapter(2)],
+                                   notes: "note", categories: ["Test"])
+        library.follow(entry)
+        library.mark(Set(entry.chapters.map(manga.origin)), read: true)
+        library.starredChapters = [manga.origin(for: chapter(1))]
+        XCTAssertThrowsError(try library.migrate(entry, to: manga, source: "A", chapters: entry.chapters))
+        XCTAssertThrowsError(try library.migrate(entry, to: next, source: "B", chapters: []))
+        try library.migrate(entry, to: next, source: "B", chapters: [chapter(1), chapter(2), chapter(2)])
+        XCTAssertEqual(library.following.first?.notes, "note")
+        XCTAssertEqual(library.following.first?.categories, ["Test"])
+        XCTAssertTrue(library.starredChapters!.contains(next.origin(for: chapter(1))))
+        XCTAssertTrue(library.onlineRead!.contains(next.origin(for: chapter(1))))
+        XCTAssertFalse(library.onlineRead!.contains(next.origin(for: chapter(2))))
+    }
+
     func testOnlineActionsMatchDownloadedCopiesAndBackup() throws {
         var library = Library()
         let origin = manga.origin(for: chapter(2))

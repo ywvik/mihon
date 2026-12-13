@@ -3,6 +3,19 @@ import XCTest
 @testable import Mihon
 
 final class ExtensionTests: XCTestCase {
+    @MainActor
+    func testGlobalSearchKeepsMatchesWhenAnotherSourceFails() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureInventory.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let sources = try await api.inventory(refresh: false).sources.nodes
+        var matches = [SourceMatches]()
+        await api.search("River", sources: sources) { matches.append($0) }
+        XCTAssertEqual(matches.count, 2)
+        XCTAssertEqual(matches.flatMap(\.titles).map(\.title), ["Example"])
+        XCTAssertEqual(matches.filter { $0.failure != nil }.map(\.id), ["2"])
+    }
+
     func testOnlyPopulatedExtensionTabsAppear() {
         typealias Tab = ExtensionCenter.Section
         XCTAssertEqual(Tab.available(hasSources: false, hasPackages: false), [.stores])

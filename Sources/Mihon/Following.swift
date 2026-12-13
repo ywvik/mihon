@@ -141,6 +141,8 @@ struct SeriesDetail: View {
     @Bindable var model: LibraryModel
     let entry: FollowedSeries
     @State private var category = ""
+    @State private var searching = false
+    @AppStorage("hideMatureExtensions") private var safeOnly = true
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
 
@@ -181,12 +183,24 @@ struct SeriesDetail: View {
                             model.library.subscriptions?[entry.id]?.autoDownload = $0
                         }))
                         Spacer()
+                        Button("Change Source…") {
+                            model.extensions.run("Starting extensions…") {
+                                _ = try await model.extensions.connect()
+                                searching = true
+                            }
+                        }.disabled(model.extensions.busy)
                         Button("Stop Following…", role: .destructive) { confirming = true }
                     }
                 }.textFieldStyle(.roundedBorder)
             }
             ChapterList(model: model, manga: entry.manga, chapters: current.chapters)
         }.padding(20).frame(width: 640, height: 510)
+        .sheet(isPresented: $searching) {
+            if let api = model.extensions.api {
+                let sources = model.extensions.sources.filter { !safeOnly || $0.contentWarning == "SAFE" }
+                SourceSearch(model: model, api: api, sources: sources, replacing: current)
+            }
+        }
         .confirmationDialog("Stop following this series?", isPresented: $confirming) {
             Button("Stop Following", role: .destructive) {
                 model.library.subscriptions?.removeValue(forKey: entry.id)

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct ExtensionsView: View {
     @Bindable var model: LibraryModel
     @Bindable var center: ExtensionCenter
+    @State private var searching = false
     @State private var filter = ""
     @State private var language = ""
     @State private var installedOnly = false
@@ -268,24 +269,38 @@ struct ExtensionsView: View {
     }
 
     private func sources(_ api: ExtensionAPI) -> some View {
+        let pins = model.library.pinnedSources ?? []
         let matches = center.sources.filter { item in
             (language.isEmpty || language == item.lang) && (!safeOnly || item.contentWarning == "SAFE")
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter))
         }
+        .sorted { pins.contains($0.id) && !pins.contains($1.id) }
         return VStack {
-            searchBar(center.sources.map(\.lang))
+            HStack {
+                searchBar(center.sources.map(\.lang))
+                Button("Search Manga…") { searching = true }.disabled(matches.isEmpty)
+                    .padding(.trailing, 16).padding(.top, 12)
+            }.sheet(isPresented: $searching) { SourceSearch(model: model, api: api, sources: matches) }
             if matches.isEmpty { noMatches }
             else {
                 List(matches) { source in
-                    Button { Task { @MainActor in center.browse(source) } } label: {
-                        HStack(spacing: 12) {
-                            ExtensionIcon(package: source.package.pkgName, api: api)
-                            Text(source.name).font(.headline)
-                            Text(source.lang.uppercased()).foregroundStyle(.secondary)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(.vertical, 10).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    HStack {
+                        Button {
+                            var updated = pins
+                            if !updated.insert(source.id).inserted { updated.remove(source.id) }
+                            model.library.pinnedSources = updated
+                        } label: { Image(systemName: pins.contains(source.id) ? "pin.fill" : "pin") }
+                        .buttonStyle(.plain).help("Pin source")
+                        Button { Task { @MainActor in center.browse(source) } } label: {
+                            HStack(spacing: 12) {
+                                ExtensionIcon(package: source.package.pkgName, api: api)
+                                Text(source.name).font(.headline)
+                                Text(source.lang.uppercased()).foregroundStyle(.secondary)
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }.padding(.vertical, 10).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }.listStyle(.inset)
             }
         }

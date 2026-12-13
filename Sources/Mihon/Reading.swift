@@ -114,6 +114,7 @@ struct Library: Codable {
     var subscriptions: [String: FollowedSeries]?
     var onlineRead: Set<URL>?
     var starredChapters: Set<URL>?
+    var pinnedSources: Set<String>?
     var queue: [DownloadJob]?
 
     mutating func add(_ sources: [Chapter]) {
