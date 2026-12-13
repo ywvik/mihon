@@ -2,10 +2,9 @@
 
 ## Code
 
-- Android app in Kotlin and Jetpack Compose, split into Gradle modules (`app`, `domain`, `data`,
-  `presentation-core`, `source-api`, ...).
+- Native macOS app built with Swift Package Manager, SwiftUI and AppKit.
 - Comment only a non-obvious why: a constraint, a workaround or a decision the code can't show, as short as it can
-  be. Short KDoc is fine on any declaration whose purpose its name doesn't make clear. No comments that restate the
+  be. Short DocC documentation is fine on any declaration whose purpose its name doesn't make clear. No comments that restate the
   code, no section banners, no TODOs without an issue.
 - No speculative abstractions, settings or "just in case" error handling.
 - Write for the reader, not the line limit. Break complex expressions over lines and name their intermediate
@@ -24,14 +23,13 @@
 ## Scope
 
 - Stay on the task and match the surrounding code. Report unrelated issues instead of fixing them.
-- Don't touch `gradle/` unless asked.
 
 ## Verification
 
-Run `./gradlew check` before committing and fix what fails; never skip or disable a check. If you can't run it,
+Run `swift test` and `./build-app.sh` before committing and fix what fails; never skip or disable a check. If you can't run it,
 stop and tell the user.
 
-A change to behaviour or UI isn't done when it compiles. Run it on a device or emulator through every path it
+A change to behaviour or UI isn't done when it compiles. Run it on a Mac through every path it
 touches, edge cases included. Report what you ran, what you saw and what you couldn't check.
 
 ## Commits

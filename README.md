@@ -1,86 +1,65 @@
-<div align="center">
+# Mihon for Mac
 
-<a href="https://mihon.app">
-    <img src="./.github/assets/logo.png" alt="Mihon logo" title="Mihon logo" width="80"/>
-</a>
+An unofficial, personal fork of [Mihon](https://github.com/mihonapp/mihon) for macOS 14 and later.
+The reader and library are written in Swift with SwiftUI, AppKit, Image I/O and Core Graphics.
+The app uses the archive library shipped with macOS.
 
-# Mihon [App](#)
+## Build and run
 
-### Full-featured reader
-Discover and read manga, webtoons, comics, and more – easier than ever on your Android device.
+With Xcode 15.3 or later selected, run these commands from the repository root.
 
-[![Discord server](https://img.shields.io/discord/1195734228319617024.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/mihon)
-[![GitHub downloads](https://img.shields.io/github/downloads/mihonapp/mihon/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://mihon.app/download)
+```sh
+swift test
+./build-app.sh
+open .build/Mihon.app
+```
 
-[![CI](https://img.shields.io/github/actions/workflow/status/mihonapp/mihon/build.yml?labelColor=27303D)](https://github.com/mihonapp/mihon/actions/workflows/build_push.yml)
-[![License: Apache-2.0](https://img.shields.io/github/license/mihonapp/mihon?labelColor=27303D&color=0877d2)](/LICENSE)
-[![Translation status](https://img.shields.io/weblate/progress/mihon?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/mihon/)
+You can also open `Package.swift` in Xcode. The build script creates an ad hoc signed app for
+your Mac's architecture. Copy it to Applications to keep it outside the build directory.
 
-## Download
+## Read
 
-[![Mihon Stable](https://img.shields.io/github/release/mihonapp/mihon.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://mihon.app/download)
-[![Mihon Beta](https://img.shields.io/github/v/release/mihonapp/mihon-preview.svg?maxAge=3600&label=Beta&labelColor=2c2c47&color=1c1c39)](https://mihon.app/download)
+Drag in a CBZ, ZIP, CBR, RAR, CB7, 7Z, PDF, individual image or folder. Images in the same
+folder become a chapter. For a series, put chapter folders or archives inside one folder and
+add the series folder. Keep local files at their original paths. Encrypted archives and some
+RAR variants are unsupported.
 
-*Requires Android 8.0 or higher.*
+Portrait pages open in right-to-left pairs, with the first page on the right. Wide artwork
+appears alone. Choose **First Page Alone** to realign a volume with a separate cover. Click
+the outer thirds of the page to turn, click the middle to hide controls, and double-click
+or pinch to zoom. The reader menu includes scaling and background options.
 
-## Features
+| Shortcut | Action |
+| --- | --- |
+| ⌘O | Add manga |
+| ⌘R | Scan watched folders |
+| ⌘L or Esc | Return to library, or leave distraction-free reading with Esc |
+| ← / → | Turn according to reading direction |
+| Space / ⇧Space | Next / previous spread |
+| ⌘] / ⌘[ | Next / previous chapter |
+| Home / End | First / last page |
+| ⌘G | Jump to a page |
+| ⌘B | Toggle a bookmark |
+| ⌘I | Chapters and saved pages |
+| ⌘1 / ⌘2 / ⌘3 | Two pages / single page / continuous |
+| ⇧⌘D / ⇧⌘P | Reverse direction / shift pairing |
+| ⌘= / ⌘− / ⌘0 | Zoom in / out / reset |
+| ⇧⌘H / ⌃⌘F | Hide controls / toggle full screen |
+| ⌘, / ⌘/ | Settings / keyboard shortcuts |
 
-<div align="left">
+## Library and downloads
 
-* Local reading of content.
-* A configurable reader with multiple viewers, reading directions and other settings.
-* Tracker support: [MangaBaka](https://mangabaka.org), [MyAnimeList](https://myanimelist.net/), [AniList](https://anilist.co/), [Kitsu](https://kitsu.app/), [MangaUpdates](https://mangaupdates.com), [Shikimori](https://shikimori.one), [Bangumi](https://bgm.tv/), and [Hikka](https://hikka.io/) support.
-* Categories to organize your library.
-* Light and dark themes.
-* Schedule updating your library for new chapters.
-* Create backups locally to read offline or to your desired cloud service.
-* Plus much more...
+Right-click a cover to assign categories or mark it read. Set a folder check interval in
+Settings to discover new chapters while the app is running. **Browse** accepts HTTPS links
+to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
+you have permission to read. This version does not run Android extensions or sync external trackers.
 
-</div>
+Library data and downloads live in `~/Library/Application Support/MihonMac/`. **File → Back Up Library**
+saves paths, history, bookmarks, categories and reading settings as JSON. Back up the actual
+books separately. Restore replaces library data and expects the original paths. This format
+is specific to the Mac version.
 
-## Contributing
+## Credits
 
-[Code of conduct](./CODE_OF_CONDUCT.md) · [Contributing guide](./CONTRIBUTING.md)
-
-Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
-
-Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://mihon.app/changelogs/) and the already opened [issues](https://github.com/mihonapp/mihon/issues); if you got any questions, join our [Discord server](https://discord.gg/mihon).
-
-
-### Repositories
-
-[![mihonapp/website - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=website&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/website/)
-[![mihonapp/bitmap.kt - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=bitmap.kt&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/bitmap.kt/)
-
-### Credits
-
-Thank you to all the people who have contributed!
-
-<a href="https://github.com/mihonapp/mihon/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=mihonapp/mihon" alt="Mihon app contributors" title="Mihon app contributors" width="800"/>
-</a>
-
-### Disclaimer
-
-The developer(s) of this application does not have any affiliation with the content providers available, and this application hosts zero content.
-
-### License
-
-<pre>
-Copyright © 2015 Javier Tomás
-Copyright © 2024 Mihon Open Source Project
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-</pre>
-
-</div>
+Based on Mihon, copyright 2015 Javier Tomás and 2024 Mihon Open Source Project.
+The app icon uses the original Mihon logo. Distributed under the [Apache License 2.0](LICENSE).

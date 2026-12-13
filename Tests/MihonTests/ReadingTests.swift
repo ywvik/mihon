@@ -1,0 +1,233 @@
+import AppKit
+import XCTest
+@testable import Mihon
+
+final class ReadingTests: XCTestCase {
+    func testDefaultPairingAndWideArtwork() {
+        let settings = Preferences()
+        XCTAssertEqual(settings.layout, .double)
+        XCTAssertEqual(settings.scale, .fit)
+        XCTAssertTrue(settings.rtl)
+        let spreads = Spreads(wide: [false, false, false, true, true, false, false, false],
+                              double: true, soloCover: settings.soloCover)
+        XCTAssertEqual(spreads.groups, [[0, 1], [2], [3], [4], [5, 6], [7]])
+        XCTAssertEqual(spreads.displayed(at: 1, rtl: true), [1, 0])
+        XCTAssertEqual(spreads.displayed(at: 1, rtl: false), [0, 1])
+        XCTAssertNil(spreads.turn(from: 0, by: -1))
+        XCTAssertEqual(spreads.turn(from: 1, by: 1), 2)
+        XCTAssertEqual(spreads.turn(from: 7, by: -1), 5)
+        XCTAssertNil(spreads.turn(from: 7, by: 1))
+    }
+
+    func testPairingNeverDropsOrRepeatsPages() {
+        for count in 0...24 {
+            for cover in [true, false] {
+                for double in [true, false] {
+                    let wide = (0..<count).map { $0 % 7 == 4 }
+                    let spreads = Spreads(wide: wide, double: double, soloCover: cover)
+                    XCTAssertEqual(spreads.groups.flatMap { $0 }, Array(0..<count))
+                    for group in spreads.groups where group.count == 2 {
+                        XCTAssertTrue(double)
+                        XCTAssertFalse(cover && group.contains(0))
+                        XCTAssertFalse(group.contains { wide[$0] })
+                    }
+                }
+            }
+        }
+    }
+
+    func testBackupRestoresProgressAndRejectsInvalidData() throws {
+        let url = URL(fileURLWithPath: "/tmp/One.cbz")
+        var chapter = Chapter(url: url)
+        chapter.record(page: 3, count: 8)
+        chapter.categories = ["Classics"]
+        chapter.bookmarks = [2, 6]
+        var library = Library()
+        library.add([chapter, Chapter(url: url)])
+        library.preferences.layout = .strip
+        let copy = try Library.read(library.backup())
+        XCTAssertEqual(copy.chapters.count, 1)
+        XCTAssertEqual(copy.chapters.first?.page, 3)
+        XCTAssertEqual(copy.chapters.first?.bookmarks, [2, 6])
+        XCTAssertEqual(copy.chapters.first?.categories, ["Classics"])
+        XCTAssertEqual(copy.preferences.layout, .strip)
+        library.chapters[0].bookmarks.insert(8)
+        XCTAssertThrowsError(try Library.read(library.backup()))
+        XCTAssertThrowsError(try Library.read(Data("{}".utf8)))
+    }
+
+    func testCatalogUsesHTTPSAndResolvesRelativeBookLinks() throws {
+        let xml = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+        <entry><title>First</title><link type="application/vnd.comicbook+zip" href="1"/></entry>
+        <entry><title>Second</title><link href="books/2.pdf"/></entry>
+        <entry><title>Insecure</title><link href="http://example.org/test.cbz"/></entry>
+        <entry><title>Local</title><link href="file:///tmp/local.pdf"/></entry>
+        <link rel="next" href="next"/>
+        </feed>
+        """
+        let entries = try CatalogEntry.parse(Data(xml.utf8), base: URL(string: "https://example.org/opds/start")!)
+        XCTAssertEqual(entries.map(\.title), ["First", "Second", "Next catalog page"])
+        XCTAssertEqual(entries.map(\.format), ["cbz", "pdf", nil])
+        XCTAssertEqual(entries[1].url.absoluteString, "https://example.org/opds/books/2.pdf")
+    }
+
+    private func makePages(in directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for index in [10, 2, 1] {
+            let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: index * 10, pixelsHigh: 64,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            try image.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent("\(index).png"))
+        }
+        try Data("<ComicInfo><Series>Series</Series><Writer>Artist</Writer></ComicInfo>".utf8)
+            .write(to: directory.appendingPathComponent("ComicInfo.xml"))
+    }
+
+    func testNaturalPageOrderMetadataAndArchiveCleanup() throws {
+        let temp = try ScratchFolder()
+        let dir = temp.url.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: dir)
+        let archive = temp.url.appendingPathComponent("Chapter 10.cbz")
+        let zip = Process()
+        zip.currentDirectoryURL = dir
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.arguments = ["-q", archive.path, "10.png", "2.png", "1.png", "ComicInfo.xml"]
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        XCTAssertEqual(try Documents.discover(temp.url).map(\.title), ["Chapter 2", "Chapter 10"])
+        for url in [archive, dir] {
+            let doc = try Documents.load(url)
+            XCTAssertEqual(doc.pages.map { $0.size.width }, [10, 20, 100])
+            XCTAssertEqual(doc.metadata["Writer"], "Artist")
+            XCTAssertEqual(doc.pages.first?.render(limit: 32)?.height, 32)
+            let thumb = try Documents.load(url, coverOnly: true)
+            XCTAssertEqual(thumb.pages.map { $0.size.width }, [10])
+        }
+        var book: Document? = try Documents.load(archive)
+        let path = try XCTUnwrap(book?.scratch?.url.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        book = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    func testPDFAndInvalidInputs() throws {
+        let folder = try ScratchFolder()
+        XCTAssertThrowsError(try Documents.load(folder.url))
+        let invalid = folder.url.appendingPathComponent("bad.cbz")
+        try Data("corrupt".utf8).write(to: invalid)
+        XCTAssertThrowsError(try Documents.load(invalid))
+        let file = folder.url.appendingPathComponent("pages.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 500)
+        let context = try XCTUnwrap(CGContext(file as CFURL, mediaBox: &box, nil))
+        for _ in 1...3 {
+            context.beginPDFPage(nil)
+            context.fill(box)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let doc = try Documents.load(file)
+        XCTAssertEqual(doc.pages.count, 3)
+        XCTAssertEqual(doc.pages[1].render(limit: 200)?.width, 120)
+    }
+
+    @MainActor
+    func testLibraryNavigationAndPersistence() async throws {
+        let temp = try ScratchFolder()
+        let dir = temp.url.appendingPathComponent("Chapter", isDirectory: true)
+        try makePages(in: dir)
+        let model = LibraryModel(home: temp.url)
+        model.add([dir])
+        for _ in 0..<100 where model.loading || model.importing {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(model.document)
+        XCTAssertEqual(model.visible, [1, 0])
+        model.bookmark(0)
+        model.edit(dir) { $0.favorite = true }
+        model.turn(1)
+        XCTAssertEqual(model.page, 2)
+        XCTAssertEqual(model.current?.completed, true)
+        model.close()
+        model.save()
+        let restored = LibraryModel(home: temp.url)
+        restored.shelf = .favorites
+        XCTAssertEqual(restored.filtered.first?.page, 2)
+        restored.shelf = .bookmarks
+        XCTAssertEqual(restored.filtered.first?.bookmarks, [0])
+        restored.shelf = .history
+        restored.query = "artist"
+        XCTAssertEqual(restored.filtered.count, 1)
+        restored.shelf = .current
+        XCTAssertTrue(restored.filtered.isEmpty)
+    }
+
+    @MainActor
+    func testDirectionalKeysAndChapterBoundaries() async throws {
+        let temp = try ScratchFolder()
+        let root = temp.url.appendingPathComponent("Series", isDirectory: true)
+        let first = root.appendingPathComponent("Chapter 1", isDirectory: true)
+        let second = root.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: first)
+        try makePages(in: second)
+        let model = LibraryModel(home: temp.url)
+        model.library.add(try Documents.discover(root))
+        func loaded() async throws {
+            for _ in 0..<100 where model.loading {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(model.loading)
+            XCTAssertNil(model.error)
+        }
+        model.open(first)
+        try await loaded()
+        model.arrow(right: false, skipChapter: false)
+        XCTAssertEqual(model.visible, [2])
+        model.arrow(right: true, skipChapter: false)
+        XCTAssertEqual(model.visible, [1, 0])
+        model.library.preferences.rtl = false
+        XCTAssertEqual(model.visible, [0, 1])
+        model.arrow(right: true, skipChapter: false)
+        XCTAssertEqual(model.page, 2)
+        model.turn(1)
+        try await loaded()
+        XCTAssertEqual(model.active, second)
+        XCTAssertEqual(model.page, 0)
+        model.library.preferences.soloCover = true
+        XCTAssertEqual(model.visible, [0])
+        model.library.preferences.layout = .single
+        model.turn(1)
+        XCTAssertEqual(model.visible, [1])
+        model.library.preferences.layout = .strip
+        model.go(2)
+        XCTAssertEqual(model.page, 2)
+        model.magnify(100)
+        XCTAssertEqual(model.zoom, 5)
+        model.arrow(right: false, skipChapter: true)
+        try await loaded()
+        XCTAssertEqual(model.active, first)
+        XCTAssertEqual(model.page, 2)
+        XCTAssertEqual(model.zoom, 1)
+    }
+
+    @MainActor
+    func testRescanAddsOnlyNewChapters() async throws {
+        let temp = try ScratchFolder()
+        let root = temp.url.appendingPathComponent("Series", isDirectory: true)
+        let first = root.appendingPathComponent("Chapter 1", isDirectory: true)
+        try makePages(in: first)
+        let model = LibraryModel(home: temp.url)
+        model.library.add(try Documents.discover(root))
+        model.edit(first) { $0.favorite = true }
+        try makePages(in: root.appendingPathComponent("Chapter 2", isDirectory: true))
+        model.add([root], refresh: true)
+        for _ in 0..<100 where model.importing {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.library.chapters.count, 2)
+        XCTAssertEqual(model.library.chapters.first?.favorite, true)
+        XCTAssertNil(model.active)
+        XCTAssertNotNil(model.library.lastCheck)
+    }
+}

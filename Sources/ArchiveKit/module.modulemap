@@ -1,0 +1,5 @@
+module ArchiveKit [system] {
+    header "ArchiveKit.h"
+    link "archive"
+    export *
+}

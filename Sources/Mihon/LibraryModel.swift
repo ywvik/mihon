@@ -1,0 +1,330 @@
+import AppKit
+import Observation
+import UniformTypeIdentifiers
+
+enum Shelf: Hashable {
+    case library, current, favorites, history, bookmarks, updates, browse, category(String)
+
+    var title: String {
+        switch self {
+        case .library: "Library"
+        case .current: "Continue Reading"
+        case .favorites: "Favorites"
+        case .history: "History"
+        case .bookmarks: "Bookmarks"
+        case .updates: "Updates"
+        case .browse: "Browse"
+        case .category(let name): name
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .library: "books.vertical"
+        case .current: "book"
+        case .favorites: "heart"
+        case .history: "clock"
+        case .bookmarks: "bookmark"
+        case .updates: "sparkles"
+        case .browse: "globe"
+        case .category: "folder"
+        }
+    }
+}
+
+enum Ordering: String, CaseIterable, Identifiable {
+    case title = "Title", newest = "Recently Added", recent = "Recently Read"
+    var id: Self { self }
+}
+
+@MainActor @Observable
+final class LibraryModel {
+    nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
+    private let storage: URL
+    var library = Library() {
+        didSet {
+            saveTask?.cancel()
+            saveTask = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { save() }
+            }
+        }
+    }
+    var shelf = Shelf.library
+    var query = ""
+    var selectedSeries: URL?
+    var order = Ordering.title
+    var error: String?
+    var status: String?
+    var document: Document?
+    var active: URL?
+    var zoom = 1.0
+    var immersive = false
+    var autoplay = false
+    var showChapters = false
+    var showHelp = false
+    var jump = false
+    var importing = false
+    var loading = false
+    private var loadTask: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
+
+    init(home: URL = LibraryModel.home) {
+        storage = home.appendingPathComponent("Library.json")
+        do {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: storage.path) {
+                library = try Library.read(Data(contentsOf: storage))
+            }
+        } catch {
+            self.error = "Could not load the library. \(error.localizedDescription)"
+            if FileManager.default.fileExists(atPath: storage.path) {
+                try? FileManager.default.copyItem(at: storage, to: home.appendingPathComponent("Library-\(UUID()).json"))
+            }
+        }
+    }
+
+    func save() {
+        do { try library.backup().write(to: storage, options: .atomic) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    var categories: [String] {
+        Set(library.chapters.flatMap(\.categories)).sorted()
+    }
+
+    var filtered: [Chapter] {
+        let ordering: Ordering
+        switch shelf {
+        case .history, .current: ordering = .recent
+        case .updates: ordering = .newest
+        default: ordering = order
+        }
+        return library.chapters.filter { item in
+            if !query.isEmpty && ![item.title, item.series, item.author].contains(where: {
+                $0.localizedCaseInsensitiveContains(query)
+            }) { return false }
+            switch shelf {
+            case .favorites: return item.favorite
+            case .current: return item.opened != nil && !item.completed
+            case .history: return item.opened != nil
+            case .bookmarks: return !item.bookmarks.isEmpty
+            case .category(let name): return item.categories.contains(name)
+            case .library: return !library.preferences.hideRead || !item.completed
+            case .updates: return true
+            case .browse: return false
+            }
+        }.sorted { first, second in
+            switch ordering {
+            case .recent: return (first.opened ?? .distantPast) > (second.opened ?? .distantPast)
+            case .newest: return first.added > second.added
+            case .title: return Self.compare(first, second)
+            }
+        }
+    }
+
+    static func compare(_ first: Chapter, _ second: Chapter) -> Bool {
+        if first.series != second.series {
+            return first.series.localizedStandardCompare(second.series) == .orderedAscending
+        }
+        return first.title.localizedStandardCompare(second.title) == .orderedAscending
+    }
+
+    func edit(_ id: URL, change: (inout Chapter) -> Void) {
+        guard let index = library.chapters.firstIndex(where: { $0.id == id }) else { return }
+        change(&library.chapters[index])
+    }
+
+    func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add to Library"
+        panel.message = "Choose manga archives, PDFs, images or folders of chapters."
+        panel.allowedContentTypes = [.folder, .image, .pdf] + Documents.archives.compactMap { UTType(filenameExtension: $0) }
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+
+    func add(_ urls: [URL], refresh: Bool = false, origin: URL? = nil) {
+        guard !urls.isEmpty, !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            let (items, failures) = await Task.detached(priority: .userInitiated) {
+                var result = [Chapter]()
+                var messages = [String]()
+                for url in urls {
+                    do {
+                        let discovered = try Documents.discover(url)
+                        result.append(contentsOf: discovered)
+                    } catch { messages.append("\(url.lastPathComponent) — \(error.localizedDescription)") }
+                }
+                return (result, messages)
+            }.value
+            let before = library.chapters.count
+            library.add(items)
+            if let origin, let first = items.first { edit(first.id) { $0.origin = origin } }
+            for folder in urls where folder.hasDirectoryPath && !library.folders.contains(folder) {
+                library.folders.append(folder)
+            }
+            if refresh || library.lastCheck == nil { library.lastCheck = Date() }
+            if !failures.isEmpty { error = failures.joined(separator: "\n") }
+            if !refresh {
+                guard !items.isEmpty else {
+                    if failures.isEmpty { error = "No supported manga found in this location." }
+                    return
+                }
+                shelf = .library
+                selectedSeries = nil
+                query = ""
+                if items.count == 1 {
+                    let image = urls.first.flatMap { Documents.images.contains($0.pathExtension.lowercased()) ? $0 : nil }
+                    open(items[0].id, image: image)
+                } else {
+                    close()
+                }
+            }
+            let count = library.chapters.count - before
+            status = count == 0 ? "Library up to date" : "Added \(count) " + (count == 1 ? "chapter" : "chapters")
+        }
+    }
+
+    func refreshIfDue() {
+        let hours = library.preferences.checkHours
+        if hours > 0, Date().timeIntervalSince(library.lastCheck ?? .distantPast) >= Double(hours) * 3600 {
+            add(library.folders, refresh: true)
+        }
+    }
+
+    var current: Chapter? { library.chapters.first { $0.id == active } }
+    var series: [Chapter] {
+        guard let current else { return [] }
+        return library.chapters.filter {
+            $0.url.deletingLastPathComponent() == current.url.deletingLastPathComponent()
+                || (!current.series.isEmpty && $0.series == current.series)
+        }.sorted(by: Self.compare)
+    }
+
+    var spreads: Spreads {
+        guard let document else { return Spreads(wide: [], double: false, soloCover: false) }
+        if library.preferences.layout != .double { return document.single }
+        return library.preferences.soloCover ? document.coverFirst : document.pairs
+    }
+    var page: Int { current?.page ?? 0 }
+    var visible: [Int] { spreads.displayed(at: page, rtl: library.preferences.rtl) }
+
+    func open(_ id: URL, at position: Int? = nil, image: URL? = nil) {
+        guard let item = library.chapters.first(where: { $0.id == id }) else { return }
+        loadTask?.cancel()
+        loading = true
+        autoplay = false
+        loadTask = Task {
+            let work = Task.detached(priority: .userInitiated) { try Documents.load(id) }
+            do {
+                let book = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled else { return }
+                document = book
+                active = id
+                zoom = 1
+                let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
+                edit(id) { chapter in
+                    let fields = book.metadata
+                    if let title = fields["Title"] {
+                        chapter.title = fields["Number"].map { "\($0) · \(title)" } ?? title
+                    }
+                    chapter.author = fields["Writer"] ?? chapter.author
+                    chapter.series = fields["Series"] ?? chapter.series
+                    chapter.bookmarks = chapter.bookmarks.filter { $0 < book.pages.count }
+                    chapter.record(page: requested ?? position ?? item.page, count: book.pages.count)
+                }
+                markLastSpread()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "\(item.title) — \(error.localizedDescription)"
+            }
+            loading = false
+        }
+    }
+
+    func close() {
+        loadTask?.cancel()
+        loading = false
+        active = nil
+        document = nil
+        immersive = false
+        autoplay = false
+        showChapters = false
+    }
+
+    func go(_ index: Int) {
+        guard let active, let document, document.pages.indices.contains(index) else { return }
+        edit(active) { $0.record(page: index, count: document.pages.count) }
+        markLastSpread()
+    }
+
+    private func markLastSpread() {
+        if let active, let count = document?.pages.count, visible.contains(count - 1) {
+            edit(active) { $0.completed = true }
+        }
+    }
+
+    func arrow(right: Bool, skipChapter: Bool) {
+        let delta = right == library.preferences.rtl ? -1 : 1
+        if skipChapter { chapter(delta) } else { turn(delta) }
+    }
+
+    func turn(_ delta: Int) {
+        guard !loading else { return }
+        if let next = spreads.turn(from: page, by: delta) { go(next) }
+        else { chapter(delta) }
+    }
+
+    func chapter(_ delta: Int) {
+        let chapters = series
+        guard let index = chapters.firstIndex(where: { $0.id == active }),
+              chapters.indices.contains(index + delta) else {
+            autoplay = false
+            NSSound.beep()
+            return
+        }
+        open(chapters[index + delta].id, at: delta > 0 ? 0 : Int.max)
+    }
+
+    func bookmark(_ index: Int) {
+        guard let active else { return }
+        edit(active) { item in
+            if !item.bookmarks.insert(index).inserted { item.bookmarks.remove(index) }
+        }
+    }
+
+    func magnify(_ factor: Double) { zoom = min(5, max(0.25, zoom * factor)) }
+
+    func backup() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Mihon Library.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try library.backup().write(to: url, options: .atomic) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func restore() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let restored = try Library.read(Data(contentsOf: url))
+            let alert = NSAlert()
+            alert.messageText = "Replace library with \(restored.chapters.count) chapters?"
+            alert.informativeText = "This replaces progress, bookmarks, folders and settings. Your manga files stay in place."
+            alert.addButton(withTitle: "Restore")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            close()
+            library = restored
+            shelf = .library
+            selectedSeries = nil
+            query = ""
+        } catch { self.error = error.localizedDescription }
+    }
+}

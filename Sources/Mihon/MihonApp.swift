@@ -1,0 +1,228 @@
+import SwiftUI
+
+@main
+struct MihonApp: App {
+    @State private var model = LibraryModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("Mihon", id: "library") {
+            RootView(model: model)
+                .frame(minWidth: 760, minHeight: 510)
+                .onAppear {
+                    delegate.model = model
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate()
+                    model.refreshIfDue()
+                }
+                .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
+                    model.refreshIfDue()
+                }
+                .onOpenURL { model.add([$0]) }
+                .preferredColorScheme(model.scheme)
+        }
+        .defaultSize(width: 1160, height: 820)
+        .commands { ReaderCommands(model: model) }
+
+        Settings {
+            SettingsView(model: model)
+                .preferredColorScheme(model.scheme)
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: LibraryModel?
+    func applicationWillTerminate(_ notification: Notification) { model?.save() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+extension LibraryModel {
+    var scheme: ColorScheme? {
+        switch library.preferences.appearance {
+        case .dark: .dark
+        case .light: .light
+        case .system: nil
+        }
+    }
+
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard active != nil, NSApp.keyWindow == NSApp.mainWindow, NSApp.keyWindow?.attachedSheet == nil,
+              !(NSApp.keyWindow?.firstResponder is NSTextView),
+              event.modifierFlags.intersection([.control, .command, .option]).isEmpty else { return false }
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 123, 124:
+            arrow(right: event.keyCode == 124, skipChapter: shift)
+        case 49: turn(shift ? -1 : 1)
+        case 116: turn(-1)
+        case 121: turn(1)
+        case 115: go(0)
+        case 119: go((document?.pages.count ?? 1) - 1)
+        case 53:
+            if immersive { immersive = false } else { close() }
+        default: return false
+        }
+        return true
+    }
+}
+
+struct ReaderCommands: Commands {
+    @Bindable var model: LibraryModel
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Add Manga…") { model.choose() }.keyboardShortcut("o")
+            Button("Back to Library") { model.close() }
+                .keyboardShortcut("l").disabled(model.active == nil)
+            Button("Check for New Chapters") { model.add(model.library.folders, refresh: true) }
+                .keyboardShortcut("r").disabled(model.library.folders.isEmpty || model.importing)
+            Divider()
+            Button("Back Up Library…") { model.backup() }
+            Button("Restore Library…") { model.restore() }
+        }
+        CommandMenu("Reader") {
+            Group {
+                Button("Next Spread") { model.turn(1) }.keyboardShortcut(.space, modifiers: [])
+                Button("Previous Spread") { model.turn(-1) }.keyboardShortcut(.space, modifiers: .shift)
+                Button("Next Chapter") { model.chapter(1) }.keyboardShortcut("]")
+                Button("Previous Chapter") { model.chapter(-1) }.keyboardShortcut("[")
+                Button("Go to Page…") { model.jump = true }.keyboardShortcut("g")
+                Button("Toggle Bookmark") { model.bookmark(model.page) }.keyboardShortcut("b")
+                Button("Show Chapters") { model.showChapters.toggle() }.keyboardShortcut("i")
+                Divider()
+                ForEach(Array(Layout.allCases.enumerated()), id: \.offset) { index, layout in
+                    Button(layout.rawValue) { model.library.preferences.layout = layout }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                }
+                Button("Reverse Direction") { model.library.preferences.rtl.toggle() }.keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Shift Page Pairing") { model.library.preferences.soloCover.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
+                Divider()
+                Button("Zoom In") { model.magnify(1.2) }.keyboardShortcut("=")
+                Button("Zoom Out") { model.magnify(1 / 1.2) }.keyboardShortcut("-")
+                Button("Reset Zoom") { model.zoom = 1 }.keyboardShortcut("0")
+                Button("Hide or Show Controls") { model.immersive.toggle() }.keyboardShortcut("h", modifiers: [.command, .shift])
+            }
+            .disabled(model.active == nil)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts") { model.showHelp = true }.keyboardShortcut("/", modifiers: .command)
+        }
+    }
+}
+
+struct RootView: View {
+    @Bindable var model: LibraryModel
+    @State private var monitor: Any?
+    @State private var dragging = false
+
+    var body: some View {
+        ZStack {
+            if let book = model.document, let item = model.current {
+                ReaderView(model: model, item: item, document: book)
+                    .id(item.id)
+            } else {
+                LibraryView(model: model)
+            }
+            if model.loading || model.importing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(model.loading ? "Opening manga…" : "Scanning library…")
+                    if model.loading { Button("Cancel") { model.close() } }
+                }
+                .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+            if dragging {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(.tint, style: .init(lineWidth: 4, dash: [10]))
+                    .padding().allowsHitTesting(false)
+            }
+        }
+        .onAppear {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                model.handleKey(event) ? nil : event
+            }
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            model.save()
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            model.add(files)
+            return !files.isEmpty
+        } isTargeted: { dragging = $0 }
+        .alert("Mihon", isPresented: Binding(get: { model.error != nil }, set: { _ in model.error = nil })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(model.error ?? "") }
+        .sheet(isPresented: $model.showHelp) { ShortcutView() }
+    }
+}
+
+struct ShortcutView: View {
+    @Environment(\.dismiss) var dismiss
+    private let shortcuts = [
+        ("Add manga or folders", "⌘ O"), ("Back to library", "⌘ L  /  Esc"), ("Check folders for updates", "⌘ R"),
+        ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
+        ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
+        ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
+        ("Two pages, single, continuous", "⌘ 1  /  2  /  3"), ("Reverse reading direction", "⇧ ⌘ D"),
+        ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
+        ("Hide controls", "⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Keyboard Shortcuts").font(.title2.bold())
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(shortcuts, id: \.0) { row in
+                        HStack {
+                            Text(row.0)
+                            Spacer()
+                            Text(row.1).font(.system(.body, design: .rounded).weight(.semibold))
+                        }
+                    }
+                }.padding(.trailing, 10)
+            }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }.padding(24).frame(width: 450, height: 465)
+    }
+}
+
+struct SettingsView: View {
+    @Bindable var model: LibraryModel
+    var body: some View {
+        Form {
+            Section("General") {
+                Picker("Appearance", selection: $model.library.preferences.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Check folders while Mihon is open", selection: $model.library.preferences.checkHours) {
+                    Text("Manually").tag(0)
+                    Text("Hourly").tag(1)
+                    Text("Every 6 hours").tag(6)
+                    Text("Daily").tag(24)
+                }
+                ForEach(model.library.folders, id: \.self) { folder in
+                    HStack {
+                        Text(folder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Stop Watching") { model.library.folders.removeAll { $0 == folder } }
+                    }
+                }
+            }
+            Section("Reader") {
+                Picker("Layout", selection: $model.library.preferences.layout) {
+                    ForEach(Layout.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Scaling", selection: $model.library.preferences.scale) {
+                    ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("Read right to left", isOn: $model.library.preferences.rtl)
+                Toggle("Show first page alone", isOn: $model.library.preferences.soloCover)
+                Toggle("Light page background", isOn: $model.library.preferences.paper)
+                Stepper("Page gap · \(model.library.preferences.gap) pt", value: $model.library.preferences.gap, in: 0...40, step: 2)
+                Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
+            }
+        }.formStyle(.grouped).frame(width: 490, height: 535)
+    }
+}
