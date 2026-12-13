@@ -17,6 +17,7 @@ actor PageCache {
 }
 
 private struct PageView: View {
+    let model: LibraryModel
     let page: Page
     let index: Int
     let frame: CGSize
@@ -29,7 +30,13 @@ private struct PageView: View {
         let limit = pixels <= 2560 ? 2560 : pixels <= 4096 ? 4096 : 6144
         Group {
             if let bitmap {
-                Image(decorative: bitmap, scale: 1).resizable().interpolation(.high)
+                let prefs = model.library.preferences
+                let image = Image(decorative: bitmap, scale: 1).resizable().interpolation(.high)
+                Group {
+                    if prefs.invert == true { image.colorInvert() }
+                    else { image }
+                }.saturation(prefs.grayscale == true ? 0 : 1)
+                    .brightness(prefs.brightness ?? 0)
             } else if failed {
                 Label("Page \(index + 1) unavailable", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary).padding().background(.regularMaterial)
@@ -47,6 +54,13 @@ private struct PageView: View {
             }
         }
         .contextMenu {
+            Button("Use as Chapter Cover") {
+                if let active = model.active { model.edit(active) { $0.coverPage = index } }
+            }.disabled(bitmap == nil)
+            if let bitmap {
+                ShareLink(item: Image(decorative: bitmap, scale: 1),
+                          preview: SharePreview("Page \(index + 1)", image: Image(decorative: bitmap, scale: 1)))
+            }
             Button("Copy Page") {
                 guard let bitmap else { return }
                 NSPasteboard.general.clearContents()
@@ -110,7 +124,10 @@ struct ReaderView: View {
             }
         }
         .navigationTitle(item.title)
-        .navigationSubtitle(item.series)
+        .navigationSubtitle(model.incognito ? "Incognito · \(item.series)" : item.series)
+        .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
+            if NSApp.isActive && NSApp.mainWindow?.isKeyWindow == true { model.recordReadingTime(10) }
+        }
         .toolbar { if !model.immersive { controls } }
         .toolbar(model.immersive ? .hidden : .visible, for: .windowToolbar)
         .sheet(isPresented: $model.showPages) {
@@ -152,7 +169,7 @@ struct ReaderView: View {
                 ForEach(indices, id: \.self) { index in
                     let page = document.pages[index]
                     let frame = CGSize(width: scaled * page.size.width / page.size.height, height: scaled)
-                    PageView(page: page, index: index, frame: frame)
+                    PageView(model: model, page: page, index: index, frame: frame)
                 }
             }
             .frame(minWidth: size.width, minHeight: size.height)
@@ -183,7 +200,7 @@ struct ReaderView: View {
                 ForEach(document.pages.indices, id: \.self) { index in
                     let page = document.pages[index]
                     let frame = CGSize(width: width, height: width * page.size.height / page.size.width)
-                    PageView(page: page, index: index, frame: frame).id(index)
+                    PageView(model: model, page: page, index: index, frame: frame).id(index)
                 }
             }.scrollTargetLayout().frame(minWidth: size.width)
         }
@@ -223,6 +240,8 @@ struct ReaderView: View {
                 Toggle("Read Right to Left", isOn: $model.library.preferences.rtl)
                 Toggle("First Page Alone", isOn: $model.library.preferences.soloCover)
                 Toggle("Light Background", isOn: $model.library.preferences.paper)
+                Toggle("Incognito Reading", isOn: $model.incognito)
+                DisplayFilters(model: model)
                 Picker("Scaling", selection: $model.library.preferences.scale) {
                     ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.inline)

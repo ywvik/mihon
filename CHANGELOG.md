@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use ⇧⌘P for incognito reading. See reading time and library totals or clear history in the sidebar’s Settings menu.
+- Adjust brightness, turn on grayscale or inverted colors, skip finished chapters and use a page as a chapter cover. Right-click a page to share it.
+
 - Pin sources, search across visible sources and change the source for a followed series. Notes, categories and uniquely matched chapter marks move with it.
 
 - Follow a series without downloading it. Check for new chapters with ⌘R or set a schedule while Mihon is open.

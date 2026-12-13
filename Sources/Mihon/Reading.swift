@@ -30,6 +30,10 @@ struct Preferences: Codable {
     var scale = Scale.fit
     var appearance = Appearance.system
     var paper = false
+    var grayscale: Bool?
+    var invert: Bool?
+    var brightness: Double?
+    var skipCompleted: Bool?
     var hideRead = false
     var checkHours = 0
     var seconds = 10
@@ -85,6 +89,8 @@ struct Chapter: Identifiable, Codable {
     var bookmarks = Set<Int>()
     var origin: URL?
     var missingPages: Int?
+    var coverPage: Int?
+    var readingSeconds: Int?
 
     init(url: URL, series: String = "") {
         self.url = url.standardizedFileURL

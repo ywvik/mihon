@@ -218,6 +218,41 @@ final class ReadingTests: XCTestCase {
     }
 
     @MainActor
+    func testIncognitoDoesNotRecordProgressOrTime() async throws {
+        let temp = try ScratchFolder()
+        let series = temp.url.appendingPathComponent("Series", isDirectory: true)
+        for name in ["1", "2", "3"] {
+            try makePages(in: series.appendingPathComponent(name, isDirectory: true))
+        }
+        let model = LibraryModel(home: temp.url)
+        model.library.add(try Documents.discover(series))
+        let items = model.filtered
+        model.edit(items[1].id) { $0.completed = true }
+        model.library.preferences.skipCompleted = true
+        model.incognito = true
+        model.open(items[0].id)
+        while model.loading { try await Task.sleep(for: .milliseconds(20)) }
+        model.go(2)
+        model.recordReadingTime(10)
+        XCTAssertEqual(model.page, 2)
+        XCTAssertNil(model.library.chapters.first { $0.id == items[0].id }?.readingSeconds)
+        XCTAssertNil(model.current?.opened)
+        XCTAssertEqual(model.current?.completed, false)
+        model.chapter(1)
+        while model.loading { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.active, items[2].id)
+        model.close()
+        let saved = try Library.read(model.library.backup())
+        XCTAssertTrue(saved.chapters.allSatisfy { $0.opened == nil && $0.page == 0 })
+        model.incognito = false
+        model.open(items[0].id)
+        while model.loading { try await Task.sleep(for: .milliseconds(20)) }
+        model.recordReadingTime(10)
+        XCTAssertEqual(model.current?.readingSeconds, 10)
+        XCTAssertNotNil(model.current?.opened)
+    }
+
+    @MainActor
     func testDirectionalKeysAndChapterBoundaries() async throws {
         let temp = try ScratchFolder()
         let root = temp.url.appendingPathComponent("Series", isDirectory: true)

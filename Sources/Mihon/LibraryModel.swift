@@ -81,6 +81,11 @@ final class LibraryModel {
     var active: URL?
     var zoom = 1.0
     var immersive = false
+    var incognito = false {
+        didSet { privatePage = nil }
+    }
+    private var privatePage: Int?
+    var showStatistics = false
     var autoplay = false
     var showChapters = false
     var showHelp = false
@@ -268,7 +273,16 @@ final class LibraryModel {
         }
     }
 
-    var current: Chapter? { library.chapters.first { $0.id == active } }
+    var current: Chapter? {
+        guard var chapter = library.chapters.first(where: { $0.id == active }) else { return nil }
+        if let privatePage { chapter.page = privatePage }
+        return chapter
+    }
+
+    func recordReadingTime(_ seconds: Int) {
+        guard let active, !incognito, !loading else { return }
+        edit(active) { $0.readingSeconds = ($0.readingSeconds ?? 0) + seconds }
+    }
     var series: [Chapter] {
         guard let current else { return [] }
         return library.chapters.filter {
@@ -299,6 +313,8 @@ final class LibraryModel {
                 active = id
                 zoom = 1
                 let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
+                let start = min(max(0, requested ?? position ?? item.page), book.pages.count - 1)
+                privatePage = incognito ? start : nil
                 edit(id) { chapter in
                     let fields = book.metadata
                     if let title = fields["Title"] {
@@ -307,7 +323,9 @@ final class LibraryModel {
                     chapter.author = fields["Writer"] ?? chapter.author
                     chapter.series = fields["Series"] ?? chapter.series
                     chapter.bookmarks = chapter.bookmarks.filter { $0 < book.pages.count }
-                    chapter.record(page: requested ?? position ?? item.page, count: book.pages.count)
+                    chapter.count = book.pages.count
+                    chapter.page = min(chapter.page, chapter.count - 1)
+                    if !incognito { chapter.record(page: start, count: chapter.count) }
                 }
                 markLastSpread()
             } catch {
@@ -321,6 +339,7 @@ final class LibraryModel {
     func close() {
         loadTask?.cancel()
         loading = false
+        privatePage = nil
         active = nil
         document = nil
         immersive = false
@@ -331,12 +350,13 @@ final class LibraryModel {
 
     func go(_ index: Int) {
         guard let active, let document, document.pages.indices.contains(index) else { return }
+        if incognito { privatePage = index; return }
         edit(active) { $0.record(page: index, count: document.pages.count) }
         markLastSpread()
     }
 
     private func markLastSpread() {
-        if let active, current?.missingPages == nil, let count = document?.pages.count, visible.contains(count - 1) {
+        if !incognito, let active, current?.missingPages == nil, let count = document?.pages.count, visible.contains(count - 1) {
             edit(active) { $0.completed = true }
         }
     }
@@ -353,7 +373,9 @@ final class LibraryModel {
     }
 
     func chapter(_ delta: Int) {
-        let chapters = series
+        let chapters = series.filter { chapter in
+            chapter.id == active || library.preferences.skipCompleted != true || !chapter.completed
+        }
         guard let index = chapters.firstIndex(where: { $0.id == active }),
               chapters.indices.contains(index + delta) else {
             autoplay = false

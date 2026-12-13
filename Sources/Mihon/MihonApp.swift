@@ -98,6 +98,7 @@ struct ReaderCommands: Commands {
             Button("Check for New Chapters") { model.checkUpdates() }
                 .keyboardShortcut("r").disabled(!model.canCheck)
             Divider()
+            Toggle("Incognito Reading", isOn: $model.incognito).keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Back Up Library…") { model.backup() }
             Button("Restore Library…") { model.restore() }
         }
@@ -182,7 +183,7 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
+        ("Toggle incognito reading", "⇧ ⌘ P"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
@@ -244,6 +245,7 @@ struct SettingsView: View {
                     Toggle("Read right to left", isOn: $model.library.preferences.rtl)
                     Toggle("Show first page alone", isOn: $model.library.preferences.soloCover)
                     Toggle("Light page background", isOn: $model.library.preferences.paper)
+                    DisplayFilters(model: model)
                     Stepper("Page gap · \(model.library.preferences.gap) pt", value: $model.library.preferences.gap, in: 0...40, step: 2)
                     Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
                 }

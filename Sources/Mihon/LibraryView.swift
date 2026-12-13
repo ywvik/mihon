@@ -43,6 +43,8 @@ struct LibraryView: View {
                 HStack {
                     Menu {
                         SettingsLink { Text("Settings…") }
+                        Button("Reading Statistics…") { model.showStatistics = true }
+                        Toggle("Incognito Reading", isOn: $model.incognito)
                         Button("Open a Catalog…") { model.shelf = .browse }
                         Button("Manage Repositories…") {
                             model.extensions.section = .stores
@@ -119,6 +121,7 @@ struct LibraryView: View {
                 }
             }
         }
+        .sheet(isPresented: $model.showStatistics) { StatisticsView(model: model) }
         .sheet(item: $model.seriesDetail) { entry in SeriesDetail(model: model, entry: entry) }
         .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
         .onChange(of: model.selectionHasContent, initial: true) {
@@ -312,6 +315,9 @@ struct LibraryView: View {
 
     @ViewBuilder private func menu(_ item: Chapter) -> some View {
         Button("Read") { model.open(item.id) }
+        if item.coverPage != nil {
+            Button("Reset Cover") { model.edit(item.id) { $0.coverPage = nil } }
+        }
         Button("Read from Beginning") { model.open(item.id, at: 0) }
         Button(item.completed ? "Mark Unread" : "Mark Completed") {
             model.edit(item.id) {
@@ -340,14 +346,16 @@ struct LibraryView: View {
 
 private actor Covers {
     static let shared = Covers()
-    private let cache = NSCache<NSURL, CGImage>()
+    private let cache = NSCache<NSString, CGImage>()
     init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
-    func thumbnail(_ url: URL) -> CGImage? {
-        if let cached = cache.object(forKey: url as NSURL) { return cached }
-        guard !Task.isCancelled, let book = try? Documents.load(url, coverOnly: true),
-              let cover = book.pages.first?.render(limit: 520) else { return nil }
-        cache.setObject(cover, forKey: url as NSURL, cost: cover.bytesPerRow * cover.height)
+    func thumbnail(_ url: URL, index: Int) -> CGImage? {
+        let key = "\(url.absoluteString):\(index)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard !Task.isCancelled, let book = try? Documents.load(url, coverOnly: index == 0) else { return nil }
+        let page = book.pages.indices.contains(index) ? book.pages[index] : book.pages.first
+        guard let cover = page?.render(limit: 520) else { return nil }
+        cache.setObject(cover, forKey: key, cost: cover.bytesPerRow * cover.height)
         return cover
     }
 }
@@ -367,6 +375,8 @@ struct Cover: View {
                 } else { Image(systemName: "book.closed").font(.title).foregroundStyle(.secondary) }
             }
             .accessibilityLabel(item.title)
-            .task(id: item.id) { bitmap = await Covers.shared.thumbnail(item.url) }
+            .task(id: "\(item.id):\(item.coverPage ?? 0)") {
+                bitmap = await Covers.shared.thumbnail(item.url, index: item.coverPage ?? 0)
+            }
     }
 }
