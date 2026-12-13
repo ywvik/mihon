@@ -1,3 +1,4 @@
+#include <zlib.h>
 #include <sys/types.h>
 
 // macOS ships libarchive without its development headers.

@@ -31,7 +31,8 @@ extension ExtensionAPI {
 extension Library {
     mutating func migrate(_ entry: FollowedSeries, to manga: OnlineManga, source: String,
                           chapters: [OnlineChapter]) throws {
-        guard subscriptions?[entry.id] != nil, subscriptions?[manga.seriesKey] == nil, !chapters.isEmpty else {
+        guard subscriptions?[entry.id] != nil, !chapters.isEmpty,
+              subscriptions?[manga.seriesKey] == nil || (entry.manga.id < 0 && manga.seriesKey == entry.id) else {
             throw ReadingError("Choose a different series with available chapters that you aren’t already following.")
         }
         let previous = Dictionary(grouping: entry.chapters, by: \.name)

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FollowedSeries: Codable, Identifiable {
-    let manga: OnlineManga
+    var manga: OnlineManga
     let source: String
     var chapters: [OnlineChapter]
     var pending = Set<String>()
@@ -77,9 +77,16 @@ extension LibraryModel {
                     try Task.checkCancellation()
                     self.status = "Checking \(entry.manga.title)…"
                     do {
-                        let chapters = try await client.refresh(entry.manga)
+                        var manga = entry.manga
+                        if manga.id < 0 {
+                            guard let source = self.extensions.sources.first(where: { $0.id == manga.sourceId }) else {
+                                throw ReadingError("Install the matching source, or use Change Source.")
+                            }
+                            manga = try await client.resolve(manga, in: source)
+                        }
+                        let chapters = try await client.refresh(manga)
                         try Task.checkCancellation()
-                        self.updateSeries(entry.manga, chapters: chapters)
+                        self.updateSeries(manga, chapters: chapters)
                     } catch {
                         try Task.checkCancellation()
                         failures.append("\(entry.manga.title) (\(entry.source)) — \(error.localizedDescription)")
@@ -96,6 +103,7 @@ extension LibraryModel {
 
     func updateSeries(_ manga: OnlineManga, chapters: [OnlineChapter]) {
         guard var entry = library.subscriptions?[manga.seriesKey] else { return }
+        entry.manga = manga
         let additions = entry.refresh(chapters)
         library.follow(entry)
         if extensions.title?.seriesKey == entry.id { extensions.chapters = chapters }
@@ -114,7 +122,7 @@ struct FollowingView: View {
                 ForEach(entries) { entry in
                     Button { model.seriesDetail = entry } label: {
                         HStack(spacing: 12) {
-                            if let client = model.extensions.api {
+                            if let client = model.extensions.api, entry.manga.id >= 0 {
                                 OnlineCover(api: client, id: entry.manga.id).frame(width: 48, height: 68)
                             } else {
                                 Image(systemName: "books.vertical.fill").font(.title).foregroundStyle(.tint)
@@ -193,7 +201,11 @@ struct SeriesDetail: View {
                     }
                 }.textFieldStyle(.roundedBorder)
             }
-            ChapterList(model: model, manga: entry.manga, chapters: current.chapters)
+            if current.manga.id < 0 {
+                Text("Refresh to reconnect this Android series, or choose Change Source under Notes and options.")
+                    .foregroundStyle(.secondary)
+            }
+            ChapterList(model: model, manga: current.manga, chapters: current.chapters)
         }.padding(20).frame(width: 640, height: 510)
         .sheet(isPresented: $searching) {
             if let api = model.extensions.api {

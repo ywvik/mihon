@@ -101,6 +101,7 @@ struct ReaderCommands: Commands {
             Toggle("Incognito Reading", isOn: $model.incognito).keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Back Up Library…") { model.backup() }
             Button("Restore Library…") { model.restore() }
+            Button("Import Android Backup…") { model.importAndroidBackup() }.disabled(model.importing)
         }
         CommandMenu("Reader") {
             Group {

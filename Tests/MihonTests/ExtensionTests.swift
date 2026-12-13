@@ -16,6 +16,22 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(matches.filter { $0.failure != nil }.map(\.id), ["2"])
     }
 
+    func testResolveBackupFallsBackToPopularAndRejectsDifferentLinks() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureInventory.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let sources = try await api.inventory().sources.nodes
+        let french = try XCTUnwrap(sources.last)
+        let imported = OnlineManga(id: -1, title: "Example", author: nil, description: nil, sourceId: "2", url: "/two")
+        let match = try await api.resolve(imported, in: french)
+        XCTAssertEqual(match.id, 2)
+        let different = OnlineManga(id: -1, title: "Example", author: nil, description: nil, sourceId: "2", url: "/three")
+        do {
+            _ = try await api.resolve(different, in: french)
+            XCTFail("Resolved a different title with the same name")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("No exact match")) }
+    }
+
     func testOnlyPopulatedExtensionTabsAppear() {
         typealias Tab = ExtensionCenter.Section
         XCTAssertEqual(Tab.available(hasSources: false, hasPackages: false), [.stores])
@@ -203,6 +219,9 @@ private final class FixtureInventory: URLProtocol {
         case "/api/graphql":
             status = 200
             data = body
+        case "/api/v1/source/2/popular/1":
+            status = 200
+            data = #"{"mangaList":[{"id":2,"title":"Example","sourceId":"2","url":"/two"}],"hasNextPage":false}"#
         case "/api/v1/source/1/search":
             status = 200
             data = #"{"mangaList":[{"id":1,"title":"Example","sourceId":"1","url":"/one"}],"hasNextPage":false}"#

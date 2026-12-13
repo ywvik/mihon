@@ -214,6 +214,18 @@ struct ExtensionAPI {
 
     func thumbnail(_ id: Int) async throws -> Data { try await request("v1/manga/\(id)/thumbnail") }
 
+    func resolve(_ imported: OnlineManga, in source: MangaSource) async throws -> OnlineManga {
+        // Some single-series extensions implement only the popular feed.
+        let search = try? await manga(source: source, query: imported.title, latest: false, page: 1)
+        try Task.checkCancellation()
+        if let match = search?.mangaList.first(where: { $0.seriesKey == imported.seriesKey }) { return match }
+        let popular = try await manga(source: source, query: "", latest: false, page: 1)
+        guard let found = popular.mangaList.first(where: { $0.seriesKey == imported.seriesKey }) else {
+            throw ReadingError("No exact match. Choose Change Source to reconnect manually.")
+        }
+        return found
+    }
+
     func refresh(_ manga: OnlineManga) async throws -> [OnlineChapter] {
         let data = try await request("v1/manga/\(manga.id)")
         let current = try JSONDecoder().decode(OnlineManga.self, from: data)

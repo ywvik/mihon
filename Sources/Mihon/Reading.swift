@@ -118,6 +118,7 @@ struct Library: Codable {
     var preferences = Preferences()
     var lastCheck: Date?
     var subscriptions: [String: FollowedSeries]?
+    var importedPages: [URL: Int]?
     var onlineRead: Set<URL>?
     var starredChapters: Set<URL>?
     var pinnedSources: Set<String>?

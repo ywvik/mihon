@@ -52,14 +52,16 @@ struct ChapterList: View {
                     Button("Clear Filters") { clearFilters() }
                 } label: { Image(systemName: "line.3.horizontal.decrease.circle") }.fixedSize().help("Filter and sort")
                 Menu(selection.isEmpty ? "Actions" : "\(batch.count) selected") {
-                    Button("Download Next Unread") {
-                        let next = batch.first { item in
-                            let origin = manga.origin(for: item)
-                            return !(local[origin]?.completed ?? completed.contains(origin)) && local[origin] == nil
+                    if manga.id >= 0 {
+                        Button("Download Next Unread") {
+                            let next = batch.first { item in
+                                let origin = manga.origin(for: item)
+                                return !(local[origin]?.completed ?? completed.contains(origin)) && local[origin] == nil
+                            }
+                            if let next { model.enqueue(manga, chapters: [next]) }
                         }
-                        if let next { model.enqueue(manga, chapters: [next]) }
+                        Button("Download \(batch.count) Chapters…") { confirmBatch = true }
                     }
-                    Button("Download \(batch.count) Chapters…") { confirmBatch = true }
                     Divider()
                     Button("Mark \(batch.count) as Read") { mark(batch, read: true) }
                     Button("Mark \(batch.count) as Unread") { mark(batch, read: false) }
@@ -75,7 +77,12 @@ struct ChapterList: View {
                 else if chapters.isEmpty {
                     ContentUnavailableView {
                         Label("No chapters available", systemImage: "book.closed")
-                    } actions: { Button("Try Again") { model.extensions.select(manga, in: model) } }
+                    } actions: {
+                        Button("Try Again") {
+                            if model.seriesDetail != nil { model.checkUpdates(only: manga.seriesKey) }
+                            else { model.extensions.select(manga, in: model) }
+                        }
+                    }
                 } else {
                     ContentUnavailableView {
                         Label("No matching chapters", systemImage: "magnifyingglass")
@@ -150,7 +157,7 @@ struct ChapterList: View {
                     model.seriesDetail = nil
                     model.open(saved.id)
                 }
-            } else {
+            } else if manga.id >= 0 {
                 Button { model.enqueue(manga, chapters: [item]) } label: {
                     Image(systemName: "arrow.down.circle")
                 }.help("Save for offline reading")

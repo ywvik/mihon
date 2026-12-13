@@ -263,6 +263,10 @@ final class ExtensionCenter {
         saved.author = title.author ?? ""
         saved.origin = title.origin(for: item)
         saved.count = chapter.pageCount
+        if let origin = saved.origin, let position = model.library.importedPages?[origin] {
+            saved.page = min(max(0, position), chapter.pageCount - 1)
+            model.library.importedPages?.removeValue(forKey: origin)
+        }
         saved.completed = model.library.onlineRead?.contains(title.origin(for: item)) == true
         model.library.add([saved])
         model.edit(saved.id) { $0.missingPages = missing == 0 ? nil : missing }
