@@ -14,7 +14,22 @@ final class ExtensionCenter {
     private var task: Task<Void, Never>?
     var error: String?
     var storeAddress = ""
-    var section = Section.sources
+    var section = Section.sources {
+        didSet {
+            if section != .extensions { selectedStore = nil }
+        }
+    }
+    private(set) var selectedStore: ExtensionStore?
+    var catalog: [SourceExtension] {
+        guard let selectedStore else { return packages }
+        return packages.filter { $0.storeIndexUrl == selectedStore.indexUrl }
+    }
+
+    func showExtensions(from store: ExtensionStore? = nil) {
+        selectedStore = store
+        section = .extensions
+        status = nil
+    }
     var source: MangaSource?
     var title: OnlineManga?
     var results = [OnlineManga]()
@@ -92,6 +107,9 @@ final class ExtensionCenter {
         let available = try await client.sources()
         try Task.checkCancellation()
         stores = inventory.extensionStores.nodes
+        if let selectedStore, !stores.contains(where: { $0.id == selectedStore.id }) {
+            self.selectedStore = nil
+        }
         packages = inventory.extensions.nodes.sorted {
             if $0.isInstalled != $1.isInstalled { return $0.isInstalled }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -107,7 +125,7 @@ final class ExtensionCenter {
             try await api.changeStore(url, add: add)
             try await self.reload(api, refresh: true)
             self.storeAddress = ""
-            if add && !self.packages.isEmpty { self.section = .extensions }
+            if add && !self.packages.isEmpty { self.showExtensions() }
             let count = self.stores.count
             let repositories = count == 1 ? "1 repository" : "\(count) repositories"
             self.status = "\(self.packages.count) extensions · \(repositories)"

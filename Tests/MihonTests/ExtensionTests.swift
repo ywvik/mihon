@@ -11,6 +11,25 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(Tab.available(hasSources: true, hasPackages: true), [.sources, .extensions, .stores])
     }
 
+    @MainActor
+    func testBrowsingOneStoreDoesNotIncludeOtherRepositories() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureInventory.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let folder = try ScratchFolder()
+        let center = ExtensionCenter(home: folder.url)
+        try await center.reload(api)
+        let first = try XCTUnwrap(center.stores.first)
+        center.showExtensions(from: first)
+        XCTAssertEqual(center.visibleSection, .extensions)
+        XCTAssertEqual(center.catalog.map(\.id), ["example.first"])
+        center.showExtensions()
+        XCTAssertEqual(center.catalog.count, 2)
+        center.showExtensions(from: first)
+        center.section = .stores
+        XCTAssertNil(center.selectedStore)
+    }
+
     func testStoreLinks() throws {
         let index = "https://example.org/store/index.min.json"
         XCTAssertEqual(try ExtensionStore.address("  \(index)\n"), index)
@@ -94,6 +113,36 @@ private final class FixturePages: URLProtocol {
                                           bytesPerRow: 0, bitsPerPixel: 0)!
             client?.urlProtocol(self, didLoad: bitmap.representation(using: .png, properties: [:])!)
         }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class FixtureInventory: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let body = """
+        {"data":{
+          "extensionStores":{"nodes":[
+            {"name":"First","indexUrl":"https://example.org/one","signingKey":"abc"},
+            {"name":"Second","indexUrl":"https://example.org/two","signingKey":"def"}
+          ]},
+          "extensions":{"nodes":[
+            {"name":"Example","pkgName":"example.first","versionName":"1","lang":"en","contentWarning":"SAFE",
+             "storeIndexUrl":"https://example.org/one","isInstalled":true,"hasUpdate":false,"isObsolete":false},
+            {"name":"Example","pkgName":"example.second","versionName":"1","lang":"en","contentWarning":"SAFE",
+             "storeIndexUrl":"https://example.org/two","isInstalled":false,"hasUpdate":false,"isObsolete":false}
+          ]},
+          "sources":{"nodes":[]}
+        }}
+        """
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((url.path == "/api/graphql" ? body : "[]").utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 

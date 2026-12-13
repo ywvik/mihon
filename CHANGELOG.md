@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Click a repository to browse its extensions. Choose All Extensions to see every repository again.
+
 - Collections and sources appear when they have content. Choose which collections to show, open catalogs and manage repositories from the sidebar’s Settings menu.
 - Clear filters when a search finds nothing, or retry a chapter list that didn’t load.
 - Add the Keiyoushi repository with one click in Extensions → Repositories.

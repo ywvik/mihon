@@ -116,30 +116,59 @@ struct ExtensionsView: View {
                     Text("github.com/keiyoushi/extensions").foregroundStyle(.secondary)
                 }
             }
-            if !center.stores.isEmpty { storeList }
+            if !center.stores.isEmpty {
+                Divider()
+                Text("Repositories").font(.headline)
+                storeList
+            }
         }.padding(20)
     }
 
     private var storeList: some View {
-        List(center.stores) { store in
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(store.name).font(.headline)
-                    Text(store.indexUrl).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    if !store.signingKey.isEmpty {
-                        Text("Reported key · \(store.signingKey)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        ScrollView {
+            ForEach(center.stores) { store in
+                HStack(spacing: 16) {
+                    Button {
+                        installedOnly = false
+                        center.showExtensions(from: store)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "shippingbox").font(.title2).foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(store.name).font(.headline)
+                                Text(store.indexUrl).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                                if !store.signingKey.isEmpty {
+                                    Text("Reported key · \(store.signingKey)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
                     }
-                }
-                Spacer()
-                Button("Remove") {
-                    confirmation = Confirmation(title: "Remove \(store.name)?",
-                        message: "Installed extensions and downloaded chapters will stay on this Mac.", button: "Remove") {
-                        center.changeStore(add: false, address: store.indexUrl)
+                    .buttonStyle(.plain)
+                    .help("Browse extensions from \(store.name)")
+                    .contextMenu {
+                        Button("Copy Repository URL") { copy(store.indexUrl) }
+                        if !store.signingKey.isEmpty {
+                            Button("Copy Reported Key") { copy(store.signingKey) }
+                        }
                     }
-                }
-            }.padding(.vertical, 8)
-        }.listStyle(.inset)
+                    Button("Remove") {
+                        confirmation = Confirmation(title: "Remove \(store.name)?",
+                            message: "Installed extensions and downloaded chapters will stay on this Mac.", button: "Remove") {
+                            center.changeStore(add: false, address: store.indexUrl)
+                        }
+                    }
+                }.padding(.vertical, 10)
+                Divider()
+            }
+        }
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
     }
 
     private func addRepository() {
@@ -164,13 +193,26 @@ struct ExtensionsView: View {
     }
 
     private var packages: some View {
-        let matches = center.packages.filter { item in
+        let catalog = center.catalog
+        let matches = catalog.filter { item in
             (!installedOnly || item.isInstalled) && (language.isEmpty || item.lang == language)
                 && (!safeOnly || item.isInstalled || item.contentWarning == "SAFE")
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter) || item.id.localizedCaseInsensitiveContains(filter))
         }
         return VStack {
-            searchBar(center.packages.map(\.lang))
+            if let store = center.selectedStore {
+                HStack {
+                    Label(store.name, systemImage: "shippingbox").font(.headline)
+                    Spacer()
+                    Button("All Extensions") {
+                        center.showExtensions()
+                        filter = ""
+                        language = ""
+                        installedOnly = false
+                    }
+                }.padding(.horizontal, 16).padding(.top, 12)
+            }
+            searchBar(catalog.map(\.lang))
             HStack {
                 Text(matches.count == 1 ? "1 extension" : "\(matches.count) extensions").foregroundStyle(.secondary)
                 Spacer()
@@ -266,7 +308,7 @@ struct ExtensionsView: View {
                 message: "The filename matches \(match.pkgName) in \(repoName(match)). Its desktop package avoids APK conversion. This runs third-party code with your account’s permissions.",
                 button: match.isInstalled ? "Show Installed" : "Install from Repository") {
                     if match.isInstalled {
-                        center.section = .extensions
+                        center.showExtensions()
                         installedOnly = true
                     } else { center.change(match, action: .install) }
                 }
