@@ -40,7 +40,7 @@ struct ExtensionsView: View {
                         Button("Install from File…") { chooseFile(api) }
                         Toggle("Hide mature sources", isOn: $safeOnly)
                         Divider()
-                        Button("Stop Extension Helper") { center.stop() }
+                        Button("Stop Extension Helper") { model.pauseDownloads(); center.stop() }
                     } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
                 }.padding(16).disabled(center.busy)
                 Divider()

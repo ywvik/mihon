@@ -1,0 +1,54 @@
+import XCTest
+@testable import Mihon
+
+final class FollowingTests: XCTestCase {
+    let manga = OnlineManga(id: 5, title: "River", author: "Kai", description: nil, sourceId: "9", url: "/river")
+
+    func chapter(_ number: Int) -> OnlineChapter {
+        OnlineChapter(id: number, index: number, name: String(number), pageCount: 1, scanlator: nil, url: "/\(number)")
+    }
+
+    @MainActor
+    func testUpdatesUseChapterLinksAndSurviveRestart() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        var entry = FollowedSeries(manga: manga, source: "Test", chapters: [chapter(1)])
+        entry.notes = "Read next"
+        entry.categories = ["Adventure"]
+        model.library.follow(entry)
+        XCTAssertTrue(model.canCheck)
+        XCTAssertFalse(model.inSidebar(.updates))
+        model.updateSeries(manga, chapters: [chapter(2), chapter(1)])
+        model.updateSeries(manga, chapters: [chapter(1), chapter(2)])
+        XCTAssertTrue(model.inSidebar(.updates))
+        XCTAssertEqual(model.badge(for: .updates), 1)
+        model.save()
+        let restored = LibraryModel(home: home.url)
+        restored.shelf = .category("Adventure")
+        restored.query = "next"
+        XCTAssertTrue(restored.selectionHasContent)
+        XCTAssertEqual(restored.matchingSeries.first?.pending, ["/2"])
+        restored.updateSeries(manga, chapters: [chapter(1)])
+        XCTAssertFalse(restored.inSidebar(.updates))
+    }
+
+    func testOnlineActionsMatchDownloadedCopiesAndBackup() throws {
+        var library = Library()
+        let origin = manga.origin(for: chapter(2))
+        var local = Chapter(url: URL(fileURLWithPath: "/Users/Test/2.cbz"))
+        local.origin = origin
+        local.record(page: 1, count: 5)
+        library.add([local])
+        library.mark([origin], read: true)
+        XCTAssertTrue(library.chapters[0].completed)
+        library.starredChapters = [origin]
+        library.queue = [DownloadJob(manga: manga, chapter: chapter(1))]
+        var copy = try Library.read(library.backup())
+        XCTAssertEqual(copy.queue?.first?.id, manga.origin(for: chapter(1)))
+        XCTAssertEqual(copy.starredChapters, [origin])
+        copy.mark([origin], read: false)
+        XCTAssertFalse(copy.chapters[0].completed)
+        XCTAssertEqual(copy.chapters[0].page, 0)
+        XCTAssertNil(copy.chapters[0].opened)
+    }
+}

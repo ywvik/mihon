@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Follow a series without downloading it. Check for new chapters with ⌘R or set a schedule while Mihon is open.
+- Add notes and categories, filter chapters by reading status or translation group, and bookmark or mark several chapters at once.
+- Queue chapters for offline reading, pause, reorder and retry downloads, or download new releases automatically for a series.
+
 - See source logos in the extension catalog and your installed sources.
 - Open an installed extension directly or choose its language from the Open menu.
 - Retry a source that won’t load, or open its website inside Mihon for sites that need a browser.

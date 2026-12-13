@@ -70,7 +70,7 @@ struct MangaSource: Identifiable, Decodable {
     }
 }
 
-struct OnlineManga: Identifiable, Decodable {
+struct OnlineManga: Identifiable, Codable {
     let id: Int
     let title: String
     let author: String?
@@ -79,7 +79,7 @@ struct OnlineManga: Identifiable, Decodable {
     let url: String
 }
 
-struct OnlineChapter: Identifiable, Decodable {
+struct OnlineChapter: Identifiable, Codable {
     let id: Int
     let index: Int
     let name: String
@@ -213,6 +213,15 @@ struct ExtensionAPI {
     }
 
     func thumbnail(_ id: Int) async throws -> Data { try await request("v1/manga/\(id)/thumbnail") }
+
+    func refresh(_ manga: OnlineManga) async throws -> [OnlineChapter] {
+        let data = try await request("v1/manga/\(manga.id)")
+        let current = try JSONDecoder().decode(OnlineManga.self, from: data)
+        guard current.seriesKey == manga.seriesKey else {
+            throw ReadingError("The source has changed. Find this series again in Extensions.")
+        }
+        return try await chapters(manga.id)
+    }
 
     func chapters(_ id: Int) async throws -> [OnlineChapter] {
         let data = try await request("v1/manga/\(id)/chapters", query: [.init(name: "onlineFetch", value: "true")])

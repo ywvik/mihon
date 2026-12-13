@@ -67,6 +67,10 @@ final class LibraryModel {
             }
         }
     }
+    var seriesDetail: FollowedSeries?
+    var downloadTask: Task<Void, Never>?
+    var downloadProgress = ""
+    var showDownloads = false
     var shelf = Shelf.library
     var query = ""
     var selectedSeries: URL?
@@ -109,7 +113,7 @@ final class LibraryModel {
     }
 
     var categories: [String] {
-        Set(library.chapters.flatMap(\.categories)).sorted()
+        Set(library.chapters.flatMap(\.categories) + library.following.flatMap(\.categories)).sorted()
     }
 
     func inSidebar(_ destination: Shelf) -> Bool {
@@ -117,6 +121,7 @@ final class LibraryModel {
         switch destination {
         case .library, .extensions: return true
         case .browse: return !library.catalogs.isEmpty
+        case .updates: return !library.chapters.isEmpty || library.updateCount > 0
         default: return library.chapters.contains(where: destination.contains)
         }
     }
@@ -135,6 +140,8 @@ final class LibraryModel {
     var selectionHasContent: Bool {
         if shelf == .browse || shelf == .extensions { return true }
         if shelf == .library && selectedSeries == nil { return true }
+        if shelf == .updates && library.updateCount > 0 { return true }
+        if case .category(let name) = shelf, categories.contains(name) { return true }
         return library.chapters.contains { item in
             guard shelf.contains(item) else { return false }
             guard let folder = selectedSeries else { return true }
@@ -147,6 +154,7 @@ final class LibraryModel {
         switch shelf {
         case .favorites: library.chapters.filter(\.favorite).count
         case .bookmarks: library.chapters.reduce(0) { $0 + $1.bookmarks.count }
+        case .updates: library.updateCount
         case .extensions: extensions.packages.filter(\.hasUpdate).count
         default: 0
         }
@@ -256,7 +264,7 @@ final class LibraryModel {
     func refreshIfDue() {
         let hours = library.preferences.checkHours
         if hours > 0, Date().timeIntervalSince(library.lastCheck ?? .distantPast) >= Double(hours) * 3600 {
-            add(library.folders, refresh: true)
+            checkUpdates(automatic: true)
         }
     }
 
@@ -386,6 +394,7 @@ final class LibraryModel {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             close()
+            pauseDownloads()
             library = restored
             shelf = .library
             selectedSeries = nil

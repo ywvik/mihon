@@ -5,15 +5,13 @@ struct SourceView: View {
     @Bindable var center: ExtensionCenter
     let source: MangaSource
     let api: ExtensionAPI
-    @State private var chapterQuery = ""
-    @State private var ascending = false
     @State private var showingWebsite = false
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
                 Button {
-                    if center.title != nil { center.title = nil; chapterQuery = "" }
+                    if center.title != nil { center.title = nil }
                     else { center.backToSources() }
                 } label: {
                     Label(center.title == nil ? "Sources" : source.name, systemImage: "chevron.left")
@@ -21,7 +19,14 @@ struct SourceView: View {
                 if let title = center.title {
                     Text(title.title).font(.headline).lineLimit(1)
                     Spacer()
-                    Button { center.select(title) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh chapters")
+                    if let entry = model.library.subscriptions?[title.seriesKey] {
+                        Button("Following") { model.seriesDetail = entry }
+                    } else {
+                        Button("Follow") {
+                            model.library.follow(FollowedSeries(manga: title, source: source.name, chapters: center.chapters))
+                        }.disabled(center.chapters.isEmpty)
+                    }
+                    Button { center.select(title, in: model) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh chapters")
                 } else {
                     Text(source.name).font(.headline).lineLimit(1)
                     Spacer()
@@ -45,7 +50,9 @@ struct SourceView: View {
                         .help("Open the source website")
                 }
             }
-            if let title = center.title { chapterList(title) }
+            if let title = center.title {
+                ChapterList(model: model, manga: title, chapters: center.chapters).id(title.seriesKey)
+            }
             else { titles }
         }
         .padding(16)
@@ -70,7 +77,7 @@ struct SourceView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 134, maximum: 210), spacing: 15, alignment: .top)], spacing: 16) {
                     ForEach(center.results) { manga in
-                        Button { center.select(manga) } label: {
+                        Button { center.select(manga, in: model) } label: {
                             VStack(alignment: .leading) {
                                 OnlineCover(api: api, id: manga.id)
                                 Text(manga.title).font(.headline).lineLimit(2)
@@ -99,73 +106,9 @@ struct SourceView: View {
         }
     }
 
-    private func chapterList(_ title: OnlineManga) -> some View {
-        let items = center.chapters.filter { chapterQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(chapterQuery) }
-        var library = [URL: Chapter]()
-        for chapter in model.library.chapters {
-            if let origin = chapter.origin { library[origin] = chapter }
-        }
-        return VStack {
-            if let description = title.description, !description.isEmpty {
-                Text(description).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack {
-                TextField("Filter \(center.chapters.count) chapters", text: $chapterQuery).textFieldStyle(.roundedBorder)
-                Toggle("Oldest first", isOn: $ascending).toggleStyle(.button)
-            }
-            if items.isEmpty {
-                if center.busy {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if !chapterQuery.isEmpty {
-                    ContentUnavailableView {
-                        Label("No matching chapters", systemImage: "magnifyingglass")
-                    } actions: { Button("Clear Filter") { chapterQuery = "" } }
-                } else {
-                    ContentUnavailableView {
-                        Label("No chapters available", systemImage: "book.closed")
-                    } actions: { Button("Try Again") { center.select(title) } }
-                }
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(ascending ? Array(items.reversed()) : items) { chapter in
-                            chapterRow(chapter, saved: library[title.origin(for: chapter)])
-                            Divider()
-                        }
-                    }.padding(.horizontal, 8)
-                }
-            }
-        }
-    }
-
-    private func chapterRow(_ chapter: OnlineChapter, saved: Chapter?) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(chapter.name).lineLimit(2).fontWeight(.medium)
-                if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                    Text(scanlator).font(.caption).foregroundStyle(.secondary)
-                }
-                if let missing = saved?.missingPages {
-                    Text("\(missing) unavailable").font(.caption).foregroundStyle(.orange)
-                }
-            }
-            Spacer()
-            if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
-                if saved.missingPages != nil {
-                    Button("Retry") { center.download(chapter, in: model, open: false) }
-                }
-                Button(saved.opened == nil ? "Read Offline" : "Resume") { model.open(saved.id) }
-            } else {
-                Button { center.download(chapter, in: model, open: false) } label: {
-                    Image(systemName: "arrow.down.circle")
-                }.help("Save to library for offline reading")
-                Button("Read") { center.download(chapter, in: model, open: true) }
-            }
-        }.padding(.vertical, 5)
-    }
 }
 
-private struct OnlineCover: View {
+struct OnlineCover: View {
     let api: ExtensionAPI
     let id: Int
     @State private var image: NSImage?

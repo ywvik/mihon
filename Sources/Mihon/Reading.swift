@@ -111,6 +111,10 @@ struct Library: Codable {
     var catalogs = [URL]()
     var preferences = Preferences()
     var lastCheck: Date?
+    var subscriptions: [String: FollowedSeries]?
+    var onlineRead: Set<URL>?
+    var starredChapters: Set<URL>?
+    var queue: [DownloadJob]?
 
     mutating func add(_ sources: [Chapter]) {
         var paths = Set(chapters.map(\.url))

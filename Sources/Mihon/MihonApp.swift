@@ -43,6 +43,7 @@ struct MihonApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: LibraryModel?
     func applicationWillTerminate(_ notification: Notification) {
+        model?.pauseDownloads()
         model?.extensions.stop()
         model?.save()
     }
@@ -94,8 +95,8 @@ struct ReaderCommands: Commands {
             Button("Continue Reading") {
                 if let recent = model.recentSeries.first { model.open(recent.id) }
             }.keyboardShortcut("r", modifiers: [.shift, .command]).disabled(model.recentSeries.isEmpty)
-            Button("Check for New Chapters") { model.add(model.library.folders, refresh: true) }
-                .keyboardShortcut("r").disabled(model.library.folders.isEmpty || model.importing)
+            Button("Check for New Chapters") { model.checkUpdates() }
+                .keyboardShortcut("r").disabled(!model.canCheck)
             Divider()
             Button("Back Up Library…") { model.backup() }
             Button("Restore Library…") { model.restore() }
@@ -181,7 +182,7 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check folders for updates", "⌘ R"),
+        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
@@ -217,7 +218,7 @@ struct SettingsView: View {
                     Picker("Appearance", selection: $model.library.preferences.appearance) {
                         ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Picker("Check folders while Mihon is open", selection: $model.library.preferences.checkHours) {
+                    Picker("Check library while Mihon is open", selection: $model.library.preferences.checkHours) {
                         Text("Manually").tag(0)
                         Text("Hourly").tag(1)
                         Text("Every 6 hours").tag(6)

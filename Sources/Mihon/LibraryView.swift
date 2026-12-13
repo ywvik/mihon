@@ -68,7 +68,7 @@ struct LibraryView: View {
             Group {
                 if model.shelf == .extensions { ExtensionsView(model: model, center: model.extensions) }
                 else if model.shelf == .browse { BrowseView(model: model) }
-                else if model.shelf == .library && model.library.chapters.isEmpty { WelcomeView(model: model) }
+                else if model.shelf == .library && model.library.chapters.isEmpty && model.library.following.isEmpty { WelcomeView(model: model) }
                 else { collection.searchable(text: $model.query, prompt: "Search manga") }
             }
             .navigationTitle(model.selectedSeries?.lastPathComponent ?? model.shelf.title)
@@ -81,7 +81,7 @@ struct LibraryView: View {
                         }.keyboardShortcut("[")
                     }
                 }
-                if model.shelf != .browse && model.shelf != .extensions && !model.library.chapters.isEmpty {
+                if model.shelf != .browse && model.shelf != .extensions && (!model.library.chapters.isEmpty || !model.library.following.isEmpty) {
                     if model.selectedSeries == nil && ![.history, .bookmarks, .updates].contains(model.shelf) {
                         ToolbarItem {
                             Picker("View", selection: $listStyle) {
@@ -91,9 +91,9 @@ struct LibraryView: View {
                         }
                     }
                     ToolbarItemGroup {
-                        Button { model.add(model.library.folders, refresh: true) } label: {
+                        Button { model.checkUpdates() } label: {
                             Label("Check for New Chapters", systemImage: "arrow.clockwise")
-                        }.disabled(model.library.folders.isEmpty || model.importing).help("Check folders (⌘R)")
+                        }.disabled(!model.canCheck).help("Check library (⌘R)")
                         Menu {
                             Picker("Sort by", selection: $model.order) {
                                 ForEach(Ordering.allCases) { Text($0.rawValue).tag($0) }
@@ -108,10 +108,19 @@ struct LibraryView: View {
                     }
                 }
                 ToolbarItem {
+                    if let jobs = model.library.queue, !jobs.isEmpty {
+                        Button { model.showDownloads = true } label: {
+                            Label("Downloads (\(jobs.count))", systemImage: "arrow.down.circle")
+                        }.help(model.downloadProgress.isEmpty ? "Downloads" : model.downloadProgress)
+                    }
+                }
+                ToolbarItem {
                     Button { model.choose() } label: { Label("Add Manga", systemImage: "plus") }.help("Add manga (⌘O)")
                 }
             }
         }
+        .sheet(item: $model.seriesDetail) { entry in SeriesDetail(model: model, entry: entry) }
+        .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
         .onChange(of: model.selectionHasContent, initial: true) {
             guard !model.selectionHasContent else { return }
             model.selectedSeries = nil
@@ -148,7 +157,8 @@ struct LibraryView: View {
             guard let folder = model.selectedSeries else { return true }
             return item.url.deletingLastPathComponent() == folder
         }
-        if items.isEmpty {
+        let follows = model.matchingSeries
+        if items.isEmpty && follows.isEmpty {
             if !model.query.isEmpty {
                 ContentUnavailableView {
                     Label("No matching manga", systemImage: "magnifyingglass")
@@ -165,6 +175,7 @@ struct LibraryView: View {
                         let recent = model.recentSeries
                         if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
                     }
+                    if !follows.isEmpty { FollowingView(model: model, entries: follows) }
                     if listStyle || model.selectedSeries != nil || [.history, .bookmarks, .updates].contains(model.shelf) {
                         LazyVStack(spacing: 0) {
                             ForEach(items) { item in
@@ -197,7 +208,8 @@ struct LibraryView: View {
                 }.id(model.shelf)
                 Divider()
                 HStack {
-                    Text("\(items.count) " + (items.count == 1 ? "chapter" : "chapters"))
+                    if !follows.isEmpty { Text("\(follows.count) followed") }
+                    if !items.isEmpty { Text("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
                     Spacer()
                     if let status = model.status { Text(status) }
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 7)
