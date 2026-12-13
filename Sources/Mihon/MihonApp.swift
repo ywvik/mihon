@@ -85,8 +85,15 @@ struct ReaderCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Extensions…") { model.close(); model.shelf = .extensions }.keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Add Manga…") { model.choose() }.keyboardShortcut("o")
-            Button("Back to Library") { model.close() }
-                .keyboardShortcut("l").disabled(model.active == nil)
+            Button("Back to Library") {
+                model.close()
+                model.shelf = .library
+                model.selectedSeries = nil
+                model.query = ""
+            }.keyboardShortcut("l")
+            Button("Continue Reading") {
+                if let recent = model.recentSeries.first { model.open(recent.id) }
+            }.keyboardShortcut("r", modifiers: [.shift, .command]).disabled(model.recentSeries.isEmpty)
             Button("Check for New Chapters") { model.add(model.library.folders, refresh: true) }
                 .keyboardShortcut("r").disabled(model.library.folders.isEmpty || model.importing)
             Divider()
@@ -99,6 +106,7 @@ struct ReaderCommands: Commands {
                 Button("Previous Spread") { model.turn(-1) }.keyboardShortcut(.space, modifiers: .shift)
                 Button("Next Chapter") { model.chapter(1) }.keyboardShortcut("]")
                 Button("Previous Chapter") { model.chapter(-1) }.keyboardShortcut("[")
+                Button("Page Overview") { model.showPages = true }.keyboardShortcut("t")
                 Button("Go to Page…") { model.jump = true }.keyboardShortcut("g")
                 Button("Toggle Bookmark") { model.bookmark(model.page) }.keyboardShortcut("b")
                 Button("Show Chapters") { model.showChapters.toggle() }.keyboardShortcut("i")
@@ -173,10 +181,10 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L  /  Esc"), ("Check folders for updates", "⌘ R"),
+        ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check folders for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
-        ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
+        ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
         ("Two pages, single, continuous", "⌘ 1  /  2  /  3"), ("Reverse reading direction", "⇧ ⌘ D"),
         ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
         ("Hide controls", "⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
@@ -203,38 +211,73 @@ struct ShortcutView: View {
 struct SettingsView: View {
     @Bindable var model: LibraryModel
     var body: some View {
-        Form {
-            Section("General") {
-                Picker("Appearance", selection: $model.library.preferences.appearance) {
-                    ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Check folders while Mihon is open", selection: $model.library.preferences.checkHours) {
-                    Text("Manually").tag(0)
-                    Text("Hourly").tag(1)
-                    Text("Every 6 hours").tag(6)
-                    Text("Daily").tag(24)
-                }
-                ForEach(model.library.folders, id: \.self) { folder in
-                    HStack {
-                        Text(folder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("Stop Watching") { model.library.folders.removeAll { $0 == folder } }
+        TabView {
+            Form {
+                Section("General") {
+                    Picker("Appearance", selection: $model.library.preferences.appearance) {
+                        ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Check folders while Mihon is open", selection: $model.library.preferences.checkHours) {
+                        Text("Manually").tag(0)
+                        Text("Hourly").tag(1)
+                        Text("Every 6 hours").tag(6)
+                        Text("Daily").tag(24)
+                    }
+                    ForEach(model.library.folders, id: \.self) { folder in
+                        HStack {
+                            Text(folder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button("Stop Watching") { model.library.folders.removeAll { $0 == folder } }
+                        }
                     }
                 }
-            }
-            Section("Reader") {
-                Picker("Layout", selection: $model.library.preferences.layout) {
-                    ForEach(Layout.allCases) { Text($0.rawValue).tag($0) }
+            }.formStyle(.grouped).tabItem { Label("General", systemImage: "gearshape") }
+            Form {
+                Section("Reader") {
+                    Picker("Layout", selection: $model.library.preferences.layout) {
+                        ForEach(Layout.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Scaling", selection: $model.library.preferences.scale) {
+                        ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Toggle("Read right to left", isOn: $model.library.preferences.rtl)
+                    Toggle("Show first page alone", isOn: $model.library.preferences.soloCover)
+                    Toggle("Light page background", isOn: $model.library.preferences.paper)
+                    Stepper("Page gap · \(model.library.preferences.gap) pt", value: $model.library.preferences.gap, in: 0...40, step: 2)
+                    Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
                 }
-                Picker("Scaling", selection: $model.library.preferences.scale) {
-                    ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
+            }.formStyle(.grouped).tabItem { Label("Reader", systemImage: "book") }
+            ExtensionSettings(model: model)
+                .tabItem { Label("Extensions", systemImage: "puzzlepiece.extension") }
+        }.frame(width: 510, height: 350)
+    }
+}
+
+private struct ExtensionSettings: View {
+    @Bindable var model: LibraryModel
+    @AppStorage("hideMatureExtensions") private var hideMature = true
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section("Sources") {
+                Toggle("Hide mature sources", isOn: $hideMature)
+                Button("Manage Repositories…") {
+                    model.close()
+                    model.shelf = .extensions
+                    model.extensions.section = .stores
+                    dismiss()
                 }
-                Toggle("Read right to left", isOn: $model.library.preferences.rtl)
-                Toggle("Show first page alone", isOn: $model.library.preferences.soloCover)
-                Toggle("Light page background", isOn: $model.library.preferences.paper)
-                Stepper("Page gap · \(model.library.preferences.gap) pt", value: $model.library.preferences.gap, in: 0...40, step: 2)
-                Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
             }
-        }.formStyle(.grouped).frame(width: 490, height: 535)
+            Section {
+                LabeledContent("Suwayomi", value: ExtensionRuntime.version)
+                if model.extensions.api != nil {
+                    Button("Stop Helper") { model.extensions.stop() }.disabled(model.extensions.busy)
+                }
+                Link("View source and license", destination: URL(string: "https://github.com/Suwayomi/Suwayomi-Server")!)
+            } header: { Text("Extension Helper") } footer: {
+                Text("The helper runs locally when you use extensions. Offline reading works without it.")
+            }
+        }.formStyle(.grouped)
     }
 }

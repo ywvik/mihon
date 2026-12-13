@@ -230,4 +230,26 @@ final class ReadingTests: XCTestCase {
         XCTAssertNil(model.active)
         XCTAssertNotNil(model.library.lastCheck)
     }
+
+    @MainActor
+    func testRecentShelfAndSidebarCounts() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let items = (1...4).map { number in
+            var chapter = Chapter(url: home.url.appendingPathComponent("Chapter-\(number).cbz"),
+                                  series: number < 3 ? "Series" : "")
+            chapter.opened = Date(timeIntervalSince1970: Double(number))
+            chapter.completed = number == 4
+            chapter.favorite = number % 2 == 0
+            chapter.bookmarks = [0, 1]
+            chapter.count = 8
+            return chapter
+        }
+        model.library.add(items)
+        XCTAssertEqual(model.recentSeries.map(\.id), [items[2].id, items[1].id])
+        XCTAssertEqual(model.badge(for: .bookmarks), 8)
+        XCTAssertEqual(model.badge(for: .favorites), 2)
+        model.edit(items[1].id) { $0.completed = true }
+        XCTAssertEqual(model.recentSeries.last?.id, items[0].id)
+    }
 }

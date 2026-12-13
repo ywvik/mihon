@@ -33,7 +33,10 @@ or pinch to zoom. The reader menu includes scaling and background options.
 | --- | --- |
 | ⌘O | Add manga |
 | ⌘R | Scan watched folders |
-| ⌘L or Esc | Return to library, or leave distraction-free reading with Esc |
+| ⇧⌘R | Resume the most recent unfinished series |
+| ⇧⌘E | Manage extensions |
+| ⌘T | Browse page thumbnails and bookmarks |
+| ⌘L or Esc | Go to the library / close controls or return to the previous view |
 | ← / → | Turn according to reading direction |
 | Space / ⇧Space | Next / previous spread |
 | ⌘] / ⌘[ | Next / previous chapter |
@@ -50,7 +53,7 @@ or pinch to zoom. The reader menu includes scaling and background options.
 ## Library and downloads
 
 Right-click a cover to assign categories or mark it read. Set a folder check interval in
-Settings to discover new chapters while the app is running. **Browse** accepts HTTPS links
+Settings to discover new chapters while the app is running. **Catalogs** accepts HTTPS links
 to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
 you have permission to read. External tracker sync is not included.
 

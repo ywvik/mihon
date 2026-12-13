@@ -13,7 +13,7 @@ enum Shelf: Hashable {
         case .history: "History"
         case .bookmarks: "Bookmarks"
         case .updates: "Updates"
-        case .browse: "Browse"
+        case .browse: "Catalogs"
         case .extensions: "Extensions"
         case .category(let name): name
         }
@@ -66,6 +66,7 @@ final class LibraryModel {
     var autoplay = false
     var showChapters = false
     var showHelp = false
+    var showPages = false
     var jump = false
     var importing = false
     var loading = false
@@ -95,6 +96,28 @@ final class LibraryModel {
 
     var categories: [String] {
         Set(library.chapters.flatMap(\.categories)).sorted()
+    }
+
+    func badge(for shelf: Shelf) -> Int {
+        switch shelf {
+        case .favorites: library.chapters.filter(\.favorite).count
+        case .bookmarks: library.chapters.reduce(0) { $0 + $1.bookmarks.count }
+        case .extensions: extensions.packages.filter(\.hasUpdate).count
+        default: 0
+        }
+    }
+
+    var recentSeries: [Chapter] {
+        var seen = Set<URL>()
+        let recent = library.chapters.filter { $0.opened != nil && !$0.completed }
+            .sorted { ($0.opened ?? .distantPast) > ($1.opened ?? .distantPast) }
+        var items = [Chapter]()
+        for item in recent {
+            let key = item.series.isEmpty ? item.id : item.url.deletingLastPathComponent()
+            if seen.insert(key).inserted { items.append(item) }
+            if items.count == 8 { break }
+        }
+        return items
     }
 
     var filtered: [Chapter] {
@@ -258,6 +281,7 @@ final class LibraryModel {
         immersive = false
         autoplay = false
         showChapters = false
+        showPages = false
     }
 
     func go(_ index: Int) {

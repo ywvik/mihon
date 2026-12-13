@@ -139,7 +139,7 @@ private struct OnlineCover: View {
                             .frame(width: geometry.size.width, height: geometry.size.height)
                     }
                 } else { Image(systemName: "book.closed").font(.title) }
-            }.clipShape(RoundedRectangle(cornerRadius: 8))
+            }.bookCover()
             .task(id: id) {
                 if let bytes = try? await api.thumbnail(id), !Task.isCancelled { image = NSImage(data: bytes) }
             }

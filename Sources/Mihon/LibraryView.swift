@@ -16,11 +16,13 @@ struct LibraryView: View {
                     Section("Collection") {
                         ForEach([Shelf.library, .current, .favorites, .bookmarks, .history], id: \.self) { shelf in
                             Label(shelf.title, systemImage: shelf.icon).tag(shelf)
+                                .badge(model.badge(for: shelf))
                         }
                     }
                     Section("Discover") {
-                        ForEach([Shelf.updates, .browse, .extensions], id: \.self) { shelf in
+                        ForEach([Shelf.extensions, .browse, .updates], id: \.self) { shelf in
                             Label(shelf.title, systemImage: shelf.icon).tag(shelf)
+                                .badge(model.badge(for: shelf))
                         }
                     }
                     if !model.categories.isEmpty {
@@ -44,6 +46,7 @@ struct LibraryView: View {
             Group {
                 if model.shelf == .extensions { ExtensionsView(model: model, center: model.extensions) }
                 else if model.shelf == .browse { BrowseView(model: model) }
+                else if model.shelf == .library && model.library.chapters.isEmpty { WelcomeView(model: model) }
                 else { collection.searchable(text: $model.query, prompt: "Search manga") }
             }
             .navigationTitle(model.selectedSeries?.lastPathComponent ?? model.shelf.title)
@@ -56,7 +59,15 @@ struct LibraryView: View {
                         }.keyboardShortcut("[")
                     }
                 }
-                if model.shelf != .browse && model.shelf != .extensions {
+                if model.shelf != .browse && model.shelf != .extensions && !model.library.chapters.isEmpty {
+                    if model.selectedSeries == nil && ![.history, .bookmarks, .updates].contains(model.shelf) {
+                        ToolbarItem {
+                            Picker("View", selection: $listStyle) {
+                                Image(systemName: "square.grid.2x2").tag(false).help("Grid")
+                                Image(systemName: "list.bullet").tag(true).help("List")
+                            }.pickerStyle(.segmented).labelsHidden()
+                        }
+                    }
                     ToolbarItemGroup {
                         Button { model.add(model.library.folders, refresh: true) } label: {
                             Label("Check for New Chapters", systemImage: "arrow.clockwise")
@@ -69,7 +80,6 @@ struct LibraryView: View {
                                 Toggle("Hide Completed", isOn: $model.library.preferences.hideRead)
                             }
                             Divider()
-                            Button(listStyle ? "Show Grid" : "Show List") { listStyle.toggle() }
                             Button("Larger Covers") { coverSize = min(260, coverSize + 20) }.disabled(listStyle || coverSize >= 260)
                             Button("Smaller Covers") { coverSize = max(110, coverSize - 20) }.disabled(listStyle || coverSize <= 110)
                         } label: { Label("Display Options", systemImage: "slider.horizontal.3") }
@@ -119,7 +129,6 @@ struct LibraryView: View {
         }
         if items.isEmpty {
             if !model.query.isEmpty { ContentUnavailableView.search(text: model.query) }
-            else if model.shelf == .library && model.library.chapters.isEmpty { welcome }
             else {
                 ContentUnavailableView {
                     Label(model.shelf.title, systemImage: model.shelf.icon)
@@ -128,6 +137,10 @@ struct LibraryView: View {
         } else {
             VStack(spacing: 0) {
                 ScrollView {
+                    if model.shelf == .library && model.selectedSeries == nil && model.query.isEmpty {
+                        let recent = model.recentSeries
+                        if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
+                    }
                     if listStyle || model.selectedSeries != nil || [.history, .bookmarks, .updates].contains(model.shelf) {
                         LazyVStack(spacing: 0) {
                             ForEach(items) { item in
@@ -179,35 +192,6 @@ struct LibraryView: View {
         }
     }
 
-    private var welcome: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 13) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 62, height: 62)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Mihon").font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text("Your manga library").foregroundStyle(.secondary)
-                }
-            }.padding(.bottom, 26)
-            VStack(spacing: 12) {
-                Image(systemName: "books.vertical").font(.system(size: 38, weight: .light)).foregroundStyle(.tint)
-                Text("Drop manga here").font(.title2.weight(.semibold))
-                Text("Open a comic archive, PDF or folder of images.\nAdd a series folder to follow new chapters.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary).lineSpacing(3)
-                Button { model.choose() } label: {
-                    Label("Add Manga", systemImage: "plus").frame(minWidth: 125)
-                }.buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
-                Text("CBZ, CBR, CB7, ZIP, RAR, 7Z, PDF and images").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 30).frame(maxWidth: 455)
-            .background(.tint.opacity(0.04), in: RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).stroke(.tint.opacity(0.45), style: .init(lineWidth: 1.5, dash: [6,5])) }
-            HStack(spacing: 24) {
-                Button { model.shelf = .browse } label: { Label("Browse catalogs", systemImage: "globe") }
-                Button { model.showHelp = true } label: { Label("Keyboard shortcuts", systemImage: "keyboard") }
-            }.buttonStyle(.link).padding(.top, 22)
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private func seriesCard(_ folder: URL, chapters: [Chapter]) -> some View {
         let ordered = chapters.sorted(by: LibraryModel.compare)
         let remaining = ordered.filter { !$0.completed }
@@ -218,8 +202,7 @@ struct LibraryView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Button { model.selectedSeries = folder } label: {
                 VStack(alignment: .leading, spacing: 8) {
-                    Cover(item: ordered[0]).clipShape(RoundedRectangle(cornerRadius: 9))
-                        .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+                    Cover(item: ordered[0]).bookCover()
                         .overlay(alignment: .topTrailing) {
                             Label(String(chapters.count), systemImage: "square.stack.fill")
                                 .font(.caption.weight(.semibold)).foregroundStyle(.white)
@@ -247,8 +230,7 @@ struct LibraryView: View {
                                     Rectangle().fill(Color.accentColor).frame(width: proxy.size.width * item.progress)
                                 }.frame(height: 4).background(.black.opacity(0.5))
                             }
-                        }.clipShape(RoundedRectangle(cornerRadius: 9))
-                        .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+                        }.bookCover()
                 }.buttonStyle(.plain)
                 heart(item).padding(7)
             }
@@ -326,6 +308,7 @@ struct LibraryView: View {
         if item.opened != nil { Button("Remove from History") { model.edit(item.id) { $0.opened = nil } } }
         Divider()
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        ShareLink(item: item.url)
         Button("Remove from Library…", role: .destructive) { removing = item }
     }
 }
@@ -344,7 +327,7 @@ private actor Covers {
     }
 }
 
-private struct Cover: View {
+struct Cover: View {
     let item: Chapter
     @State private var bitmap: CGImage?
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-private actor PageCache {
+actor PageCache {
     static let shared = PageCache()
     private let images = NSCache<NSString, CGImage>()
 
@@ -100,13 +100,22 @@ struct ReaderView: View {
                         pinch = gesture.magnification
                     }.onEnded { _ in pinch = 1 })
                 }
-                if !model.immersive { footer }
+                if !model.immersive {
+                    footer
+                        .frame(maxWidth: 780)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(prefs.paper ? Color(white: 0.94) : Color(white: 0.06))
+                }
             }
         }
         .navigationTitle(item.title)
         .navigationSubtitle(item.series)
         .toolbar { if !model.immersive { controls } }
         .toolbar(model.immersive ? .hidden : .visible, for: .windowToolbar)
+        .sheet(isPresented: $model.showPages) {
+            PageOverview(model: model, document: document, item: item)
+        }
         .alert("Go to Page", isPresented: $model.jump) {
             TextField("1–\(item.count)", text: $pageText)
             Button("Go") {
@@ -193,7 +202,7 @@ struct ReaderView: View {
             Button { model.close() } label: { Label("Library", systemImage: "chevron.backward") }.help("Library (⌘L)")
             Button { model.showChapters.toggle() } label: { Label("Chapters", systemImage: "sidebar.left") }.help("Chapters (⌘I)")
         }
-        ToolbarItem {
+        ToolbarItem(placement: .principal) {
             Picker("Layout", selection: $model.library.preferences.layout) {
                 ForEach(Layout.allCases) { layout in
                     Image(systemName: layout.icon).tag(layout).help(layout.rawValue)
@@ -204,6 +213,9 @@ struct ReaderView: View {
             Button { model.library.preferences.rtl.toggle() } label: {
                 Label("Reading Direction", systemImage: prefs.rtl ? "arrow.left.to.line" : "arrow.right.to.line")
             }.help(prefs.rtl ? "Right to left" : "Left to right")
+            Button { model.showPages = true } label: {
+                Label("Page Overview", systemImage: "square.grid.2x2")
+            }.help("Page overview (⌘T)")
             Button { model.bookmark(item.page) } label: {
                 Label("Bookmark", systemImage: item.bookmarks.contains(item.page) ? "bookmark.fill" : "bookmark")
             }.help("Bookmark page \(item.page + 1) (⌘B)")
@@ -224,7 +236,7 @@ struct ReaderView: View {
 
     private var footer: some View {
         let delta = prefs.rtl ? -1 : 1
-        return HStack(spacing: 15) {
+        return HStack(spacing: 13) {
             Button { model.chapter(-delta) } label: { Image(systemName: "backward.end") }.help("Change chapter")
             Button { model.turn(-delta) } label: { Image(systemName: "chevron.left") }.help(prefs.rtl ? "Next" : "Previous")
             Slider(value: Binding(get: { Double(item.page) }, set: { model.go(Int($0.rounded())) }),
@@ -234,15 +246,28 @@ struct ReaderView: View {
                 .accessibilityLabel("Page")
             Button { model.turn(delta) } label: { Image(systemName: "chevron.right") }.help(prefs.rtl ? "Previous" : "Next")
             Button { model.chapter(delta) } label: { Image(systemName: "forward.end") }.help("Change chapter")
-            Button(pageLabel) { model.jump = true }.monospacedDigit().help("Go to page (⌘G)")
+            Button(pageLabel) { model.jump = true }.monospacedDigit().fixedSize().help("Go to page (⌘G)")
+                .contentTransition(.numericText())
             Divider().frame(height: 16)
             Button { model.autoplay.toggle() } label: { Image(systemName: model.autoplay ? "pause" : "play") }
                 .help("Auto turn every \(prefs.seconds) seconds")
-            Button { model.magnify(1 / 1.2) } label: { Image(systemName: "minus.magnifyingglass") }
-            Button(model.zoom.formatted(.percent.precision(.fractionLength(0)))) { model.zoom = 1 }
-                .monospacedDigit().help("Reset zoom")
-            Button { model.magnify(1.2) } label: { Image(systemName: "plus.magnifyingglass") }
-        }.buttonStyle(.plain).padding(.horizontal, 20).frame(height: 48).background(.bar)
+            Menu {
+                Button("Zoom In") { model.magnify(1.2) }
+                Button("Zoom Out") { model.magnify(1 / 1.2) }
+                Button("Reset Zoom") { model.zoom = 1 }
+                Divider()
+                ForEach([0.5, 0.75, 1, 1.25, 1.5, 2, 3], id: \.self) { level in
+                    Button(level.formatted(.percent)) { model.zoom = level }
+                }
+            } label: {
+                Text(model.zoom.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+            }.menuStyle(.borderlessButton).fixedSize().help("Zoom")
+            Button { model.immersive = true } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+            }.help("Hide controls (⇧⌘H)")
+        }.buttonStyle(.plain).padding(.horizontal, 18).frame(height: 39)
+            .modifier(ReaderBar())
+            .environment(\.colorScheme, prefs.paper ? .light : .dark)
     }
 
     private var chapters: some View {
@@ -274,5 +299,19 @@ struct ReaderView: View {
                 }
             }
         }.padding(.top, 12)
+    }
+}
+
+private struct ReaderBar: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content.background(.regularMaterial, in: Capsule())
+        }
+        #else
+        content.background(.regularMaterial, in: Capsule())
+        #endif
     }
 }

@@ -1,8 +1,11 @@
 # Mihon for Mac
 
-## Unreleased
+## 0.2.0
 
+- Resume recent series from the library, browse page thumbnails and use compact reading controls.
 - Add trusted extension repositories, manage compatible sources and save chapters for offline reading.
+
+## 0.1.0
 
 - Open comic archives, PDFs and image folders from Finder, or drop them into the library.
 - Read two pages side by side by default. Wide artwork fills a spread on its own.
