@@ -274,18 +274,18 @@ final class ExtensionCenter {
         if let previous = model.library.chapters.first(where: { $0.id == saved.id }) {
             saved.page = min(previous.page, chapter.pageCount - 1)
         }
-        let stream = open ? ChapterStream(saved) : nil
-        if let stream { model.stream = stream }
+        let stream = ChapterStream(saved)
+        if open { model.stream = stream }
+        else { model.queuedStream = stream }
         defer {
-            if let stream {
-                stream.finish(in: model)
-                model.stream = nil
-            }
+            stream.finish(in: model)
+            if open { model.stream = nil }
+            else { model.queuedStream = nil }
         }
         let missing = try await api.download(chapter, manga: title.id, folder: folder, start: saved.page,
                                              pageReady: { index, page in
-            guard let stream else { return nil }
             stream.receive(page, at: index, in: model)
+            if model.waitingForChapter == stream.chapter.origin { return 0 }
             guard model.active == stream.chapter.id else { return nil }
             let current = model.page
             return (current...current + 2).first { position in

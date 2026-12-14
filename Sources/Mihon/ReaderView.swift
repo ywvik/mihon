@@ -206,11 +206,7 @@ struct ReaderView: View {
         .alert("Change chapter?", isPresented: Binding(get: { model.proposedChapter != nil },
                                                         set: { if !$0 { model.proposedChapter = nil } }),
                presenting: model.proposedChapter) { destination in
-            Button("Open Chapter") {
-                let order = model.series.map(\.id)
-                let previous = (order.firstIndex(of: destination.id) ?? 0) < (order.firstIndex(of: item.id) ?? 0)
-                model.open(destination.id, at: previous ? Int.max : 0)
-            }
+            Button("Open Chapter") { model.openChapter(destination) }
             Button("Cancel", role: .cancel) {}
         } message: { destination in Text(destination.title) }
         .onChange(of: item.page) {

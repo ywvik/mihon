@@ -1,4 +1,5 @@
 import AppKit
+import class SwiftUI.NSHostingView
 import XCTest
 @testable import Mihon
 
@@ -414,6 +415,86 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(model.active, first)
         XCTAssertEqual(model.page, 2)
         XCTAssertEqual(model.zoom, 1)
+    }
+
+    @MainActor
+    func testFinalSpreadPreparesNextChapterAndKeepsTheLastPageVisible() async throws {
+        let home = try ScratchFolder()
+        let one = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
+        let two = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: one)
+        try makePages(in: two)
+        let model = LibraryModel(home: home.url)
+        model.library.add(try Documents.discover(home.url))
+        model.open(one)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(model.preparedChapter)
+        model.readerSettings.paged.wide = .split
+        model.go(2)
+        let prepared = try XCTUnwrap(model.preparedChapter)
+        XCTAssertEqual(prepared.id, two)
+        let book = try await prepared.task.value
+        XCTAssertNotNil(PageCache.shared.preview(for: book.pages[0]))
+        XCTAssertEqual(model.active, one)
+        XCTAssertNil(model.library.chapters.last?.opened)
+        model.advance(1)
+        XCTAssertTrue(model.secondHalf)
+        XCTAssertEqual(model.active, one)
+        model.autoplay = true
+        model.advance(1)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.active, two)
+        XCTAssertEqual(model.page, 0)
+        XCTAssertEqual(model.document?.revision, book.revision)
+        XCTAssertTrue(model.autoplay)
+        model.go(2, second: true)
+        model.advance(1)
+        XCTAssertEqual(model.active, two)
+        XCTAssertNil(model.preparedChapter)
+        XCTAssertFalse(model.autoplay)
+        model.close()
+    }
+
+    @MainActor
+    func testScrollPastStripEndOpensNextChapterAtTheTop() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        let first = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
+        let second = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: first)
+        try makePages(in: second)
+        let model = LibraryModel(home: home.url)
+        model.library.add(try Documents.discover(home.url))
+        model.library.preferences.layout = .strip
+        model.open(first, at: 2)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        let host = NSHostingView(rootView: RootView(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 440),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let viewport = try XCTUnwrap(model.readerViewport)
+        let height = try XCTUnwrap(viewport.documentView).frame.height
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: height - viewport.contentView.bounds.height))
+        viewport.reflectScrolledClipView(viewport.contentView)
+        XCTAssertTrue(viewport.atStripEnd)
+        XCTAssertEqual(model.active, first)
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                         wheel1: -3, wheel2: 0, wheel3: 0))
+        viewport.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
+        for _ in 0..<100 where model.loading || model.readerViewport == nil {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertEqual(model.active, second)
+        XCTAssertEqual(model.page, 0)
+        XCTAssertTrue(model.readerViewport?.window === window)
+        XCTAssertEqual(model.readerViewport?.contentView.bounds.minY, 0)
+        model.close()
     }
 
     @MainActor

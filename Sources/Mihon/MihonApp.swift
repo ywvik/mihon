@@ -170,8 +170,13 @@ struct RootView: View {
             if model.loading || model.importing {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(model.loading ? "Opening manga…" : "Scanning library…")
-                    if model.loading { Button("Cancel") { model.close() } }
+                    if model.waitingForChapter != nil {
+                        Text("Opening next chapter…")
+                        Button("Cancel") { model.cancelChapterWait() }
+                    } else {
+                        Text(model.loading ? "Opening manga…" : "Scanning library…")
+                        if model.loading { Button("Cancel") { model.close() } }
+                    }
                 }
                 .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -247,13 +252,12 @@ struct SettingsView: View {
                         Text("Every 6 hours").tag(6)
                         Text("Daily").tag(24)
                     }
-                    Picker("Download ahead while reading followed series",
-                           selection: Binding(get: { model.library.preferences.downloadAhead ?? 0 },
-                                              set: { model.library.preferences.downloadAhead = $0 })) {
-                        Text("Off").tag(0)
-                        Text("1 chapter").tag(1)
-                        Text("2 chapters").tag(2)
-                        Text("5 chapters").tag(5)
+                    Picker("Download upcoming chapters", selection: $model.library.preferences.downloadAhead) {
+                        Text("Off").tag(Int?.some(0))
+                        Text("On the last page").tag(Int?.none)
+                        Text("1 chapter ahead").tag(Int?.some(1))
+                        Text("2 chapters ahead").tag(Int?.some(2))
+                        Text("5 chapters ahead").tag(Int?.some(5))
                     }
                     Toggle("Lock Mihon at launch and when the display sleeps", isOn: Binding(
                         get: { model.privacy.enabled }, set: { model.privacy.setEnabled($0) }

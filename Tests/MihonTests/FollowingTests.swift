@@ -89,6 +89,40 @@ final class FollowingTests: XCTestCase {
         XCTAssertNil(model.downloadTask)
     }
 
+    @MainActor
+    func testNextChapterUsesSourceOrderBeforeDownloadedChapters() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let entries = [chapter(3), chapter(2), chapter(1)]
+        model.extensions.title = manga
+        model.extensions.chapters = entries
+        let saved = try [1, 3].map { number in
+            let folder = home.url.appendingPathComponent("Chapter \(number)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var item = Chapter(url: folder)
+            item.onlineSeries = manga.seriesKey
+            item.chapterLink = chapter(number).url
+            item.origin = manga.origin(for: chapter(number))
+            return item
+        }
+        model.library.add(saved)
+        model.active = saved[0].id
+        let online = manga.origin(for: chapter(2))
+        XCTAssertEqual(model.destination(1)?.id, online)
+        model.readerSettings.transition = true
+        model.chapter(1, fromPage: true)
+        XCTAssertEqual(model.proposedChapter?.id, online)
+        XCTAssertNil(model.library.queue)
+        model.downloadedOnly = true
+        XCTAssertEqual(model.destination(1)?.id, saved[1].id)
+        model.downloadedOnly = false
+        model.library.preferences.skipCompleted = true
+        model.library.onlineRead = [online]
+        XCTAssertEqual(model.destination(1)?.id, saved[1].id)
+        model.active = saved[1].id
+        XCTAssertNil(model.destination(1))
+    }
+
     func testChangeSourceTransfersOnlyUnambiguousProgress() throws {
         var library = Library()
         let next = OnlineManga(id: 8, title: "River", author: nil, description: nil, sourceId: "10", url: "/river")

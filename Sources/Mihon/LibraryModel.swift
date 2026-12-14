@@ -87,7 +87,10 @@ final class LibraryModel {
     var active: URL?
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
     var secondHalf = false
-    var proposedChapter: Chapter?
+    var proposedChapter: ChapterDestination?
+    var waitingForChapter: URL?
+    var queuedStream: ChapterStream?
+    @ObservationIgnored var preparedChapter: (id: URL, task: Task<Document, Error>)?
     var zoom = 1.0
     var immersive = false
     var incognito = false {
@@ -307,8 +310,8 @@ final class LibraryModel {
 
     var series: [Chapter] {
         guard let current else { return [] }
-        if let key = current.onlineSeries, let entry = library.subscriptions?[key] {
-            let order = Dictionary(entry.chapters.enumerated().map { ($0.element.url, $0.offset) },
+        if let key = current.onlineSeries, let (_, chapters) = sourceChapters(for: key) {
+            let order = Dictionary(chapters.enumerated().map { ($0.element.url, $0.offset) },
                                    uniquingKeysWith: min)
             return library.chapters.filter { $0.onlineSeries == key }.sorted { first, second in
                 let left = order[first.chapterLink ?? ""] ?? -1
@@ -316,10 +319,11 @@ final class LibraryModel {
                 return left == right ? Self.compare(first, second) : left > right
             }
         }
-        return library.chapters.filter {
-            $0.url.deletingLastPathComponent() == current.url.deletingLastPathComponent()
-                || (!current.series.isEmpty && $0.series == current.series)
-        }.sorted(by: Self.compare)
+        return library.chapters.filter { item in
+            guard item.onlineSeries == current.onlineSeries else { return false }
+            return item.url.deletingLastPathComponent() == current.url.deletingLastPathComponent()
+                || (!current.series.isEmpty && item.series == current.series)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     private var layoutKey: String? { current?.seriesIdentifier }
@@ -359,13 +363,18 @@ final class LibraryModel {
     var page: Int { current?.page ?? 0 }
     var visible: [Int] { spreads.displayed(at: page, rtl: readerLayout.reversed) }
 
-    func open(_ id: URL, at position: Int? = nil, image: URL? = nil) {
+    func open(_ id: URL, at position: Int? = nil, image: URL? = nil, continuing: Bool = false) {
         guard let item = library.chapters.first(where: { $0.id == id }) else { return }
         proposedChapter = nil
+        waitingForChapter = nil
+        let prepared = preparedChapter
+        preparedChapter = nil
+        if prepared?.id != id { prepared?.task.cancel() }
         loadTask?.cancel()
         loading = true
-        autoplay = false
+        if !continuing { autoplay = false }
         func present(_ book: Document) {
+            if active != id { readerViewport = nil }
             document = book
             active = id
             secondHalf = false
@@ -388,15 +397,17 @@ final class LibraryModel {
             markLastSpread()
             downloadAhead(after: item)
         }
-        if let stream, stream.chapter.id == id {
-            present(stream.book)
+        if let live = [stream, queuedStream].compactMap({ $0 }).first(where: { $0.chapter.id == id && $0.presented }) {
+            present(live.book)
             loading = false
             return
         }
         loadTask = Task {
-            let work = Task.detached(priority: .userInitiated) {
-                let expected = item.onlineSeries != nil && item.missingPages != nil ? item.count : nil
-                return try Documents.load(id, expectedPages: expected)
+            let work: Task<Document, Error>
+            if let prepared, prepared.id == id {
+                work = prepared.task
+            } else {
+                work = Task.detached(priority: .userInitiated) { try item.loadDocument() }
             }
             do {
                 let book = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
@@ -404,6 +415,7 @@ final class LibraryModel {
                 present(book)
             } catch {
                 guard !Task.isCancelled else { return }
+                autoplay = false
                 self.error = "\(item.title) — \(error.localizedDescription)"
             }
             loading = false
@@ -411,11 +423,15 @@ final class LibraryModel {
     }
 
     func close() {
+        preparedChapter?.task.cancel()
+        preparedChapter = nil
+        waitingForChapter = nil
         loadTask?.cancel()
         loading = false
         proposedChapter = nil
         privatePage = nil
         active = nil
+        readerViewport = nil
         document = nil
         immersive = false
         autoplay = false
@@ -438,9 +454,9 @@ final class LibraryModel {
     }
 
     func markLastSpread() {
-        if !incognito, let active, current?.missingPages == nil, let count = document?.pages.count, visible.contains(count - 1) {
-            edit(active) { $0.completed = true }
-        }
+        guard !incognito, let active, let count = document?.pages.count, visible.contains(count - 1) else { return }
+        if current?.missingPages == nil { edit(active) { $0.completed = true } }
+        prepareNextChapter()
     }
 
     func arrow(right: Bool, skipChapter: Bool) {
@@ -455,7 +471,12 @@ final class LibraryModel {
 
     func advance(_ delta: Int) {
         guard !loading else { return }
-        if readerViewport?.pan(delta) != true { turn(delta) }
+        if delta > 0 && readerViewport?.atStripEnd == true, let count = document?.pages.count {
+            if page != count - 1 { recordPage(count - 1) }
+            chapter(1, fromPage: true)
+        } else if readerViewport?.pan(delta) != true {
+            turn(delta)
+        }
     }
 
     func splits(_ index: Int) -> Bool {
@@ -473,28 +494,6 @@ final class LibraryModel {
             go(next, second: delta < 0 && splits(next))
         } else {
             chapter(delta, fromPage: true)
-        }
-    }
-
-    func chapter(_ delta: Int, fromPage: Bool = false) {
-        let title = current?.title
-        let chapters = series.filter { chapter in
-            if chapter.id == active { return true }
-            if library.preferences.skipCompleted == true && chapter.completed { return false }
-            return !readerSettings.skipDuplicates || chapter.title != title
-        }
-        guard let index = chapters.firstIndex(where: { $0.id == active }),
-              chapters.indices.contains(index + delta) else {
-            autoplay = false
-            NSSound.beep()
-            return
-        }
-        let destination = chapters[index + delta]
-        if fromPage && readerSettings.transition {
-            autoplay = false
-            proposedChapter = destination
-        } else {
-            open(destination.id, at: delta > 0 ? 0 : Int.max)
         }
     }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mihon loads the next chapter when you reach the last page. Keep turning pages or scroll down again at the bottom of a long strip to continue. Change when online chapters download in General settings.
+
 - See manga covers in Browse, Following, search and chapter details. Followed covers stay available offline. Change cover size or switch to a list in the library.
 - Start or resume a series above its chapter list, and see a preview beside each downloaded chapter.
 

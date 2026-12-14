@@ -10,6 +10,8 @@ struct ReaderCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ReaderScrollView, context: Context) {
+        // SwiftUI can update the outgoing canvas after mounting the next chapter.
+        guard model.document?.revision == document.revision else { return }
         model.readerViewport = view
         view.update(book: document, size: size, layout: model.readerLayout, settings: model.readerSettings,
                     gap: model.library.preferences.gap, zoom: model.zoom,
@@ -321,8 +323,11 @@ final class ReaderScrollView: NSScrollView {
         return true
     }
 
+    var atStripEnd: Bool {
+        mode.layout.isStrip && !frames.isEmpty && contentView.bounds.maxY >= stack.frame.height - 0.5
+    }
+
     override func scrollWheel(with event: NSEvent) {
-        guard !mode.layout.isStrip else { super.scrollWheel(with: event); return }
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
         let horizontal = abs(dx) > abs(dy)
         let delta = horizontal ? -dx : -dy
@@ -335,6 +340,19 @@ final class ReaderScrollView: NSScrollView {
         }
         lastWheel = now
         if wheelTurned { return }
+        if mode.layout.isStrip {
+            // Only a fresh downward gesture can cross a chapter boundary.
+            if wheelPanning || !atStripEnd || horizontal || delta <= 0 || !event.momentumPhase.isEmpty {
+                if delta != 0 { wheelPanning = true }
+                super.scrollWheel(with: event)
+                return
+            }
+            wheelDistance += delta
+            guard !precise || wheelDistance >= 35 else { return }
+            wheelTurned = true
+            model.advance(1)
+            return
+        }
         let offset = horizontal ? contentView.bounds.minX : contentView.bounds.minY
         let limit = horizontal ? stack.frame.width - viewport.width : stack.frame.height - viewport.height
         let canPan = delta < 0 ? offset > 0.5 : offset < limit - 0.5

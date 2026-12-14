@@ -36,6 +36,12 @@ one page or a pair. The vertical pager turns one page per gesture. In either str
 and the arrow keys and Space advance three quarters of the window. The remaining overlap keeps your place
 in tall panels. The slider and page overview still jump by page.
 
+When you reach the final page, Mihon prepares the next chapter. Turn once more, or scroll down
+again at the bottom of a long strip, to continue. Auto turn continues across chapters. For online
+titles, Mihon uses the open source list or the chapter list of a followed series. It saves the next
+chapter for offline reading. Change **Settings → General → Download upcoming chapters** to start
+earlier or turn off automatic downloads. Incognito and Downloaded Only skip automatic downloads.
+
 Open the gear at the lower right for **Reading mode**, **General** and **Custom filter**. The pin saves
 mode, direction, scale and pairing for the series. Tap zones, border cropping, wide-page handling and
 display settings are shared, with separate controls for paged and long-strip reading.

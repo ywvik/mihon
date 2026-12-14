@@ -304,6 +304,92 @@ final class ExtensionTests: XCTestCase {
         XCTAssertNil(removed)
     }
 
+    @MainActor
+    func testNextChapterQueuesOnceAndOnlyOpensAfterAdvancing() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let client = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let first = OnlineChapter(id: 0, index: 1, name: "Zero", pageCount: 2, scanlator: nil, url: "/zero")
+        let second = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
+        for action in ["stay", "advance", "cancel", "close"] {
+            let home = try ScratchFolder()
+            let model = LibraryModel(home: home.url)
+            try await model.extensions.reload(client)
+            model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
+            var current = Chapter(url: home.url.appendingPathComponent("Zero"))
+            current.count = 2
+            current.onlineSeries = manga.seriesKey
+            current.origin = manga.origin(for: first)
+            current.chapterLink = first.url
+            model.library.add([current])
+            model.active = current.id
+            model.document = Document(pages: [Page](repeating: Page(file: current.id, size: CGSize(width: 10, height: 20)), count: 2))
+            model.library.preferences.downloadAhead = 0
+            model.go(1)
+            XCTAssertNil(model.library.queue)
+            model.library.preferences.downloadAhead = nil
+            model.markLastSpread()
+            model.markLastSpread()
+            XCTAssertEqual(model.library.queue?.map(\.id), [manga.origin(for: second)])
+            XCTAssertEqual(model.active, current.id)
+            if action != "stay" {
+                model.advance(1)
+                XCTAssertTrue(model.loading)
+                if action == "cancel" { model.cancelChapterWait() }
+                if action == "close" { model.close() }
+            }
+            await model.downloadTask?.value
+            XCTAssertNil(model.error)
+            XCTAssertNil(model.waitingForChapter)
+            XCTAssertFalse(model.loading)
+            XCTAssertEqual(model.library.chapters.count, 2)
+            XCTAssertEqual(model.library.queue?.count, 0)
+            if action == "advance" {
+                XCTAssertEqual(model.current?.origin, manga.origin(for: second))
+                XCTAssertEqual(model.page, 0)
+                XCTAssertNotNil(model.document?.pages.first?.render(limit: 32))
+                XCTAssertFalse(try XCTUnwrap(model.document).pages.contains(where: \.pending))
+            } else {
+                XCTAssertEqual(model.active, action == "close" ? nil : current.id)
+                XCTAssertNil(model.library.chapters.last?.opened)
+            }
+            model.close()
+        }
+    }
+
+    @MainActor
+    func testFailedNextChapterKeepsTheReaderOnItsCurrentPage() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let client = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        try await model.extensions.reload(client)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let stale = OnlineChapter(id: 8, index: 2, name: "Stale", pageCount: 8, scanlator: nil, url: "/stale")
+        let job = DownloadJob(manga: manga, chapter: stale)
+        var item = Chapter(url: home.url)
+        item.record(page: 1, count: 2)
+        model.library.add([item])
+        model.active = item.id
+        model.library.queue = [job]
+        model.openChapter(.online(job))
+        XCTAssertFalse(model.loading)
+        XCTAssertNil(model.downloadTask)
+        XCTAssertNotNil(model.error)
+        model.error = nil
+        model.library.queue = []
+        model.openChapter(.online(job))
+        await model.downloadTask?.value
+        XCTAssertFalse(model.loading)
+        XCTAssertNil(model.waitingForChapter)
+        XCTAssertNotNil(model.error)
+        XCTAssertNotNil(model.library.queue?.first?.failure)
+        XCTAssertEqual(model.active, item.id)
+        XCTAssertEqual(model.page, 1)
+    }
+
     func testDownloadAndRetryPreserveOrder() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
@@ -335,7 +421,10 @@ private final class FixturePages: URLProtocol {
         let fail = url.path == "/api/v1/manga/1/chapter/2/page/1"
         let response = HTTPURLResponse(url: url, statusCode: fail ? 500 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if url.path == "/api/v1/manga/2/chapter/2" {
+        if url.path == "/api/graphql" {
+            let empty = #"{"data":{"extensionStores":{"nodes":[]},"sources":{"nodes":[]},"extensions":{"nodes":[]}}}"#
+            client?.urlProtocol(self, didLoad: Data(empty.utf8))
+        } else if url.path == "/api/v1/manga/2/chapter/2" {
             let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
             client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(chapter))
         } else if !fail {

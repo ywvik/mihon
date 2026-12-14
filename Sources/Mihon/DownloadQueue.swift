@@ -10,12 +10,12 @@ struct DownloadJob: Codable, Identifiable {
 extension LibraryModel {
     func downloadAhead(after item: Chapter) {
         let count = library.preferences.downloadAhead ?? 0
-        guard count > 0, !incognito, let key = item.onlineSeries, let link = item.chapterLink,
-              let series = library.subscriptions?[key], series.manga.id >= 0,
-              let position = series.chapters.firstIndex(where: { $0.url == link }), position > 0 else { return }
-        let next = series.chapters[..<position].reversed().prefix(min(count, 5))
-        let unread = next.filter { library.onlineRead?.contains(series.manga.origin(for: $0)) != true }
-        enqueue(series.manga, chapters: unread)
+        guard count > 0, !incognito, !downloadedOnly, let key = item.onlineSeries, let link = item.chapterLink,
+              let (manga, chapters) = sourceChapters(for: key), manga.id >= 0,
+              let position = chapters.firstIndex(where: { $0.url == link }), position > 0 else { return }
+        let next = chapters[..<position].reversed().prefix(min(count, 5))
+        let unread = next.filter { library.onlineRead?.contains(manga.origin(for: $0)) != true }
+        enqueue(manga, chapters: unread)
     }
 
     func enqueue(_ manga: OnlineManga, chapters: [OnlineChapter]) {
@@ -41,7 +41,11 @@ extension LibraryModel {
         guard downloadTask == nil, library.queue?.contains(where: { $0.failure == nil }) == true else { return }
         if extensions.api == nil && !extensions.busy { extensions.start() }
         downloadTask = Task {
-            defer { downloadTask = nil; downloadProgress = "" }
+            defer {
+                downloadTask = nil
+                downloadProgress = ""
+                if waitingForChapter != nil { cancelChapterWait() }
+            }
             while extensions.api == nil && extensions.busy && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -49,7 +53,9 @@ extension LibraryModel {
                 if !Task.isCancelled { error = extensions.error ?? "Start the extension helper to resume downloads." }
                 return
             }
-            while let job = library.queue?.first(where: { $0.failure == nil }), !Task.isCancelled {
+            while !Task.isCancelled {
+                let requested = waitingForChapter.flatMap { origin in library.queue?.first { $0.id == origin && $0.failure == nil } }
+                guard let job = requested ?? library.queue?.first(where: { $0.failure == nil }) else { break }
                 downloadProgress = job.chapter.name
                 do {
                     let saved = try await extensions.save(job.chapter, title: job.manga, api: client, in: self) { message in
@@ -57,8 +63,15 @@ extension LibraryModel {
                     }
                     if let missing = saved.missingPages { throw ReadingError("\(missing) pages unavailable.") }
                     library.queue?.removeAll { $0.id == job.id }
+                    if current?.onlineSeries == saved.onlineSeries && active != saved.id {
+                        prepareNextChapter()
+                    }
                 } catch {
                     if Task.isCancelled { return }
+                    if waitingForChapter == job.id {
+                        cancelChapterWait()
+                        self.error = "Could not open \(job.chapter.name). \(error.localizedDescription)"
+                    }
                     if let index = library.queue?.firstIndex(where: { $0.id == job.id }) {
                         library.queue?[index].failure = error.localizedDescription
                     }
