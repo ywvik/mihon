@@ -32,6 +32,30 @@ final class FollowingTests: XCTestCase {
         XCTAssertFalse(restored.inSidebar(.updates))
     }
 
+    @MainActor
+    func testAutomaticDownloadsRespectPausedQueueAndIncognito() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let chapters = (1...6).reversed().map(chapter)
+        let entry = FollowedSeries(manga: manga, source: "Sample", chapters: chapters)
+        model.library.follow(entry)
+        model.library.queue = [DownloadJob(manga: manga, chapter: chapter(6))]
+        var local = Chapter(url: home.url.appendingPathComponent("one"))
+        local.onlineSeries = entry.id
+        local.chapterLink = chapter(1).url
+        model.downloadAhead(after: local)
+        XCTAssertEqual(model.library.queue?.count, 1)
+        model.library.preferences.downloadAhead = 2
+        model.incognito = true
+        model.downloadAhead(after: local)
+        XCTAssertEqual(model.library.queue?.count, 1)
+        model.incognito = false
+        model.downloadAhead(after: local)
+        model.downloadAhead(after: local)
+        XCTAssertEqual(model.library.queue?.map(\.chapter.id), [6, 2, 3])
+        XCTAssertNil(model.downloadTask)
+    }
+
     func testChangeSourceTransfersOnlyUnambiguousProgress() throws {
         var library = Library()
         let next = OnlineManga(id: 8, title: "River", author: nil, description: nil, sourceId: "10", url: "/river")

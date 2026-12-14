@@ -283,8 +283,18 @@ final class LibraryModel {
         guard let active, !incognito, !loading else { return }
         edit(active) { $0.readingSeconds = ($0.readingSeconds ?? 0) + seconds }
     }
+
     var series: [Chapter] {
         guard let current else { return [] }
+        if let key = current.onlineSeries, let entry = library.subscriptions?[key] {
+            let order = Dictionary(entry.chapters.enumerated().map { ($0.element.url, $0.offset) },
+                                   uniquingKeysWith: min)
+            return library.chapters.filter { $0.onlineSeries == key }.sorted { first, second in
+                let left = order[first.chapterLink ?? ""] ?? -1
+                let right = order[second.chapterLink ?? ""] ?? -1
+                return left == right ? Self.compare(first, second) : left > right
+            }
+        }
         return library.chapters.filter {
             $0.url.deletingLastPathComponent() == current.url.deletingLastPathComponent()
                 || (!current.series.isEmpty && $0.series == current.series)
@@ -328,6 +338,7 @@ final class LibraryModel {
                     if !incognito { chapter.record(page: start, count: chapter.count) }
                 }
                 markLastSpread()
+                downloadAhead(after: item)
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "\(item.title) — \(error.localizedDescription)"

@@ -123,7 +123,6 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $model.showStatistics) { StatisticsView(model: model) }
         .sheet(item: $model.seriesDetail) { entry in SeriesDetail(model: model, entry: entry) }
-        .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
         .onChange(of: model.selectionHasContent, initial: true) {
             guard !model.selectionHasContent else { return }
             model.selectedSeries = nil

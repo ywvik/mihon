@@ -8,8 +8,19 @@ struct DownloadJob: Codable, Identifiable {
 }
 
 extension LibraryModel {
+    func downloadAhead(after item: Chapter) {
+        let count = library.preferences.downloadAhead ?? 0
+        guard count > 0, !incognito, let key = item.onlineSeries, let link = item.chapterLink,
+              let series = library.subscriptions?[key], series.manga.id >= 0,
+              let position = series.chapters.firstIndex(where: { $0.url == link }), position > 0 else { return }
+        let next = series.chapters[..<position].reversed().prefix(min(count, 5))
+        let unread = next.filter { library.onlineRead?.contains(series.manga.origin(for: $0)) != true }
+        enqueue(series.manga, chapters: unread)
+    }
+
     func enqueue(_ manga: OnlineManga, chapters: [OnlineChapter]) {
         var jobs = library.queue ?? []
+        let paused = downloadTask == nil && jobs.contains { $0.failure == nil }
         var existing = Set(jobs.map(\.id))
         for item in library.chapters where item.missingPages == nil {
             if let origin = item.origin, FileManager.default.fileExists(atPath: item.url.path) {
@@ -20,8 +31,9 @@ extension LibraryModel {
             let job = DownloadJob(manga: manga, chapter: chapter)
             if existing.insert(job.id).inserted { jobs.append(job) }
         }
+        guard jobs.count != (library.queue?.count ?? 0) else { return }
         library.queue = jobs
-        resumeDownloads()
+        if !paused { resumeDownloads() }
     }
 
     func resumeDownloads() {

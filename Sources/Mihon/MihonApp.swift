@@ -99,6 +99,8 @@ struct ReaderCommands: Commands {
                 .keyboardShortcut("r").disabled(!model.canCheck)
             Divider()
             Toggle("Incognito Reading", isOn: $model.incognito).keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Downloads…") { model.showDownloads = true }
+                .keyboardShortcut("j").disabled(model.library.queue?.isEmpty != false)
             Button("Back Up Library…") { model.backup() }
             Button("Restore Library…") { model.restore() }
             Button("Import Android Backup…") { model.importAndroidBackup() }.disabled(model.importing)
@@ -177,6 +179,7 @@ struct RootView: View {
         .alert("Mihon", isPresented: Binding(get: { model.error != nil }, set: { _ in model.error = nil })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.error ?? "") }
+        .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
         .sheet(isPresented: $model.showHelp) { ShortcutView() }
     }
 }
@@ -184,7 +187,7 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
+        ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
@@ -225,6 +228,14 @@ struct SettingsView: View {
                         Text("Hourly").tag(1)
                         Text("Every 6 hours").tag(6)
                         Text("Daily").tag(24)
+                    }
+                    Picker("Download ahead while reading followed series",
+                           selection: Binding(get: { model.library.preferences.downloadAhead ?? 0 },
+                                              set: { model.library.preferences.downloadAhead = $0 })) {
+                        Text("Off").tag(0)
+                        Text("1 chapter").tag(1)
+                        Text("2 chapters").tag(2)
+                        Text("5 chapters").tag(5)
                     }
                     ForEach(model.library.folders, id: \.self) { folder in
                         HStack {

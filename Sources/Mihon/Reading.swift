@@ -34,6 +34,7 @@ struct Preferences: Codable {
     var invert: Bool?
     var brightness: Double?
     var skipCompleted: Bool?
+    var downloadAhead: Int?
     var hideRead = false
     var checkHours = 0
     var seconds = 10
@@ -88,6 +89,8 @@ struct Chapter: Identifiable, Codable {
     var categories = Set<String>()
     var bookmarks = Set<Int>()
     var origin: URL?
+    var onlineSeries: String?
+    var chapterLink: String?
     var missingPages: Int?
     var coverPage: Int?
     var readingSeconds: Int?

@@ -269,7 +269,11 @@ final class ExtensionCenter {
         }
         saved.completed = model.library.onlineRead?.contains(title.origin(for: item)) == true
         model.library.add([saved])
-        model.edit(saved.id) { $0.missingPages = missing == 0 ? nil : missing }
+        model.edit(saved.id) { itemOnDisk in
+            itemOnDisk.missingPages = missing == 0 ? nil : missing
+            itemOnDisk.onlineSeries = title.seriesKey
+            itemOnDisk.chapterLink = item.url
+        }
         return model.library.chapters.first { $0.id == saved.id } ?? saved
     }
 }

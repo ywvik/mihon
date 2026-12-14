@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Download up to five chapters ahead while reading followed series. Open Downloads with ⌘J and resume a paused queue when you choose.
+
 - Open Tracking on a followed series to connect an account, link a title and update your chapter, status or score.
 
 - Import followed series, categories, notes, chapter bookmarks and reading progress from Android .tachibk backups. Refresh with the matching extension installed to reconnect.
