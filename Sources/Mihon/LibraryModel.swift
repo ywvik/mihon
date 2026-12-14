@@ -329,7 +329,8 @@ final class LibraryModel {
             return SeriesLayout(library.preferences)
         }
         set {
-            if let layoutKey, usesSeriesLayout {
+            guard let layoutKey else { return }
+            if library.seriesLayouts?[layoutKey] != nil {
                 library.seriesLayouts?[layoutKey] = newValue
             } else {
                 library.preferences.layout = newValue.layout

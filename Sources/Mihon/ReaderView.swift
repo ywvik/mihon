@@ -124,7 +124,8 @@ struct ReaderView: View {
             }
         }
         .navigationTitle(item.title)
-        .navigationSubtitle(model.incognito ? "Incognito · \(item.series)" : item.series)
+        .navigationSubtitle([model.incognito ? "Incognito" : nil, item.series.isEmpty ? nil : item.series,
+                             model.usesSeriesLayout ? "Custom Layout" : nil].compactMap { $0 }.joined(separator: " · "))
         .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
             if NSApp.isActive && NSApp.mainWindow?.isKeyWindow == true { model.recordReadingTime(10) }
         }
@@ -227,6 +228,9 @@ struct ReaderView: View {
             }.labelsHidden().pickerStyle(.segmented)
         }
         ToolbarItemGroup {
+            Button { model.usesSeriesLayout.toggle() } label: {
+                Label("Remember Layout for This Series", systemImage: model.usesSeriesLayout ? "pin.fill" : "pin")
+            }.help(model.usesSeriesLayout ? "Use default layout (⇧⌘L)" : "Remember layout for this series (⇧⌘L)")
             Button { model.readerLayout.rtl.toggle() } label: {
                 Label("Reading Direction", systemImage: model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line")
             }.help(model.readerLayout.rtl ? "Right to left" : "Left to right")
@@ -237,7 +241,6 @@ struct ReaderView: View {
                 Label("Bookmark", systemImage: item.bookmarks.contains(item.page) ? "bookmark.fill" : "bookmark")
             }.help("Bookmark page \(item.page + 1) (⌘B)")
             Menu {
-                Toggle("Remember Layout for This Series", isOn: $model.usesSeriesLayout)
                 Toggle("Read Right to Left", isOn: $model.readerLayout.rtl)
                 Toggle("First Page Alone", isOn: $model.readerLayout.soloCover)
                 Toggle("Light Background", isOn: $model.library.preferences.paper)

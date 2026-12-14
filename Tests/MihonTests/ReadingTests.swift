@@ -254,6 +254,8 @@ final class ReadingTests: XCTestCase {
         model.readerLayout.layout = .strip
         model.readerLayout.rtl = false
         model.readerLayout.scale = .width
+        XCTAssertEqual(model.library.preferences.layout, .double)
+        XCTAssertTrue(model.library.preferences.rtl)
         model.active = other.id
         XCTAssertEqual(model.readerLayout.layout, .double)
         XCTAssertTrue(model.readerLayout.rtl)
@@ -267,6 +269,9 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(restored.readerLayout.layout, .double)
         restored.readerLayout.soloCover = true
         XCTAssertTrue(restored.library.preferences.soloCover)
+        restored.close()
+        restored.readerLayout.layout = .single
+        XCTAssertEqual(restored.library.preferences.layout, .double)
     }
 
     @MainActor

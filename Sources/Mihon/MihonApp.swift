@@ -120,6 +120,8 @@ struct ReaderCommands: Commands {
                     Button(layout.rawValue) { model.readerLayout.layout = layout }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                 }
+                Toggle("Remember Layout for This Series", isOn: $model.usesSeriesLayout)
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Reverse Direction") { model.readerLayout.rtl.toggle() }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Shift Page Pairing") { model.readerLayout.soloCover.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
                 Divider()
@@ -192,7 +194,7 @@ struct ShortcutView: View {
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
         ("Two pages, single, continuous", "⌘ 1  /  2  /  3"), ("Reverse reading direction", "⇧ ⌘ D"),
-        ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
+        ("Remember series layout", "⇧ ⌘ L"), ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
         ("Hide controls", "⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
     ]
     var body: some View {
