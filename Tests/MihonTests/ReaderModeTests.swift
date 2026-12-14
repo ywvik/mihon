@@ -2,6 +2,12 @@ import SwiftUI
 import XCTest
 @testable import Mihon
 
+private final class NaturalScrollEvent: NSEvent {
+    var source: CGEvent?
+    override var cgEvent: CGEvent? { source }
+    override var isDirectionInvertedFromDevice: Bool { true }
+}
+
 final class ReaderModeTests: XCTestCase {
     func testModeSwitchPreservesHorizontalPairingAndOldLibraries() throws {
         var library = Library()
@@ -114,6 +120,98 @@ final class ReaderModeTests: XCTestCase {
         model.library.preferences.layout = .double
         model.save()
         XCTAssertEqual(LibraryModel(home: home.url).library.preferences.layout, .double)
+    }
+
+    @MainActor
+    func testReaderUsesDeviceDirectionOnBothAxes() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        defer { withExtendedLifetime(home) {} }
+        let model = LibraryModel(home: home.url)
+        let chapter = Chapter(url: home.url)
+        let page = Page(file: home.url, size: CGSize(width: 600, height: 800))
+        let book = Document(pages: Array(repeating: page, count: 6))
+        model.library.chapters = [chapter]
+        model.active = chapter.id
+        model.document = book
+        model.readerSettings.animate = false
+        let size = CGSize(width: 600, height: 400)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let viewport = ReaderScrollView(model: model, document: book)
+        model.readerViewport = viewport
+        window.contentView = viewport
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        func show(_ mode: ReadingMode, zoom: Double = 1) {
+            model.readerLayout.mode = mode
+            viewport.update(book: book, size: size, layout: model.readerLayout, settings: model.readerSettings,
+                            gap: 0, zoom: zoom, visible: model.visible, secondHalf: false)
+            viewport.layoutSubtreeIfNeeded()
+        }
+
+        func scroll(x: Int32 = 0, y: Int32 = 0, units: CGScrollEventUnit = .pixel,
+                    phase: CGScrollPhase = .began) throws {
+            let input = NaturalScrollEvent()
+            let source = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2,
+                                               wheel1: y, wheel2: x, wheel3: 0))
+            source.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            source.timestamp = DispatchTime.now().uptimeNanoseconds
+            input.source = source
+            viewport.scrollWheel(with: input)
+            let original = try XCTUnwrap(NSEvent(cgEvent: source))
+            XCTAssertEqual(original.scrollingDeltaX, CGFloat(x))
+            XCTAssertEqual(original.scrollingDeltaY, CGFloat(y))
+        }
+
+        show(.vertical)
+        try scroll(y: 20)
+        XCTAssertEqual(model.page, 0)
+        try scroll(y: 20, phase: .changed)
+        XCTAssertEqual(model.page, 1)
+        try scroll(y: 60, phase: .changed)
+        XCTAssertEqual(model.page, 1)
+        try scroll(y: -60)
+        XCTAssertEqual(model.page, 0)
+        try scroll(y: 3, units: .line)
+        XCTAssertEqual(model.page, 1)
+        try scroll(y: -3, units: .line)
+        XCTAssertEqual(model.page, 0)
+        show(.leftToRight)
+        try scroll(x: 45)
+        XCTAssertEqual(model.page, 1)
+        try scroll(x: -45)
+        XCTAssertEqual(model.page, 0)
+        show(.rightToLeft)
+        try scroll(x: -45)
+        XCTAssertEqual(model.page, 1)
+        try scroll(x: 45)
+        XCTAssertEqual(model.page, 0)
+        try scroll(y: 45)
+        XCTAssertEqual(model.page, 1)
+        try scroll(y: -45)
+        XCTAssertEqual(model.page, 0)
+
+        func pan(x: Int32 = 0, y: Int32 = 0, to target: CGPoint) async throws {
+            try scroll(x: x, y: y)
+            try scroll(x: x, y: y, phase: .changed)
+            for _ in 0..<100 where viewport.contentView.bounds.origin != target {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(viewport.contentView.bounds.origin, target)
+        }
+
+        for mode in [ReadingMode.strip, .gapped] {
+            show(mode)
+            try await pan(y: 70, to: CGPoint(x: 0, y: 140))
+            try await pan(y: -70, to: .zero)
+        }
+        show(.leftToRight, zoom: 3)
+        try await pan(x: 60, to: CGPoint(x: 120, y: 0))
+        try await pan(x: -60, to: .zero)
+        XCTAssertEqual(model.page, 0)
     }
 
     @MainActor

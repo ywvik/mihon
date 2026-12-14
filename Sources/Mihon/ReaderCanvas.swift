@@ -59,6 +59,21 @@ private struct Panel: Hashable {
     let part: PagePart
 }
 
+private extension NSEvent {
+    var readerScrollEvent: NSEvent {
+        guard isDirectionInvertedFromDevice, let original = cgEvent, let adjusted = original.copy() else {
+            return self
+        }
+        // Adjust the event itself so AppKit panning and page turns use the same direction.
+        for field in [CGEventField.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                      .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2,
+                      .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2] {
+            adjusted.setDoubleValueField(field, value: -original.getDoubleValueField(field))
+        }
+        return NSEvent(cgEvent: adjusted) ?? self
+    }
+}
+
 final class ReaderScrollView: NSScrollView {
     private let model: LibraryModel
     private var book: Document
@@ -327,7 +342,8 @@ final class ReaderScrollView: NSScrollView {
         mode.layout.isStrip && !frames.isEmpty && contentView.bounds.maxY >= stack.frame.height - 0.5
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    override func scrollWheel(with input: NSEvent) {
+        let event = input.readerScrollEvent
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
         let horizontal = abs(dx) > abs(dy)
         let delta = horizontal ? -dx : -dy
