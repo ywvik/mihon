@@ -217,6 +217,30 @@ final class ReadingTests: XCTestCase {
         XCTAssertTrue(restored.filtered.isEmpty)
     }
 
+    func testExportOnlyIncludesDownloadedPages() throws {
+        let home = try ScratchFolder()
+        let directory = home.url.appendingPathComponent("book", isDirectory: true)
+        try makePages(in: directory)
+        let files = try Documents.contents(directory).filter { $0.pathExtension == "png" }
+        for (index, file) in files.enumerated() {
+            let name = String(format: "%06d.png", index + 1)
+            try FileManager.default.moveItem(at: file, to: directory.appendingPathComponent(name))
+        }
+        try Data("Unrelated".utf8).write(to: directory.appendingPathComponent("notes.txt"))
+        var chapter = Chapter(url: directory)
+        chapter.count = 3
+        let exported = home.url.appendingPathComponent("book.cbz")
+        try chapter.exportArchive(to: exported)
+        let document = try Documents.load(exported)
+        XCTAssertEqual(document.pages.count, 3)
+        XCTAssertTrue(document.pages.allSatisfy { $0.render(limit: 180) != nil })
+        chapter.missingPages = 1
+        XCTAssertThrowsError(try chapter.exportArchive(to: exported))
+        chapter.missingPages = nil
+        chapter.count = 4
+        XCTAssertThrowsError(try chapter.exportArchive(to: exported))
+    }
+
     @MainActor
     func testIncognitoDoesNotRecordProgressOrTime() async throws {
         let temp = try ScratchFolder()

@@ -337,6 +337,9 @@ struct LibraryView: View {
         }
         if item.opened != nil { Button("Remove from History") { model.edit(item.id) { $0.opened = nil } } }
         Divider()
+        if item.origin?.scheme == "mihon-source" && item.missingPages == nil {
+            Button("Export Chapter as CBZ…") { model.exportArchive(item) }
+        }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         ShareLink(item: item.url)
         Button("Remove from Library…", role: .destructive) { removing = item }
