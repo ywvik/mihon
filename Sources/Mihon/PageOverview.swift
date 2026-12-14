@@ -78,7 +78,8 @@ private struct Miniature: View {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
                 } else { ProgressView().controlSize(.small) }
             }
-            .task {
+            .task(id: page) {
+                guard !page.pending else { return }
                 let bitmap = await PageCache.shared.image(for: page, limit: 384)
                 if !Task.isCancelled { image = bitmap; failed = bitmap == nil }
             }

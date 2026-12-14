@@ -2,16 +2,26 @@ import SwiftUI
 
 actor PageCache {
     static let shared = PageCache()
-    private let images = NSCache<NSString, CGImage>()
+    // NSCache supports concurrent lookups so a prefetched page can draw on the first frame.
+    nonisolated(unsafe) private let images = NSCache<NSString, CGImage>()
 
     init() { images.totalCostLimit = 220 * 1024 * 1024 }
 
-    func image(for page: Page, limit: Int) -> CGImage? {
+    nonisolated private func key(for page: Page, limit: Int) -> NSString {
         let modified = try? page.file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let key = "\(page.file.path):\(modified?.timeIntervalSince1970 ?? 0):\(page.pdfIndex ?? 0):\(limit)" as NSString
-        if let cached = images.object(forKey: key) { return cached }
+        return "\(page.file.path):\(modified?.timeIntervalSince1970 ?? 0):\(page.pdfIndex ?? 0):\(limit)" as NSString
+    }
+
+    nonisolated func preview(for page: Page) -> CGImage? {
+        images.object(forKey: key(for: page, limit: 2560))
+    }
+
+    func image(for page: Page, limit: Int) -> CGImage? {
+        guard !page.isMissing else { return nil }
+        let cacheKey = key(for: page, limit: limit)
+        if let cached = images.object(forKey: cacheKey) { return cached }
         guard !Task.isCancelled, let image = page.render(limit: limit) else { return nil }
-        images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        images.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
         return image
     }
 }
@@ -28,11 +38,16 @@ struct PageView: View {
     @State private var bitmap: CGImage?
     @State private var failed = false
 
+    private var preview: CGImage? {
+        guard !page.isMissing, !crop, part == .whole else { return nil }
+        return PageCache.shared.preview(for: page)
+    }
+
     var body: some View {
         let pixels = max(frame.width, frame.height) * displayScale
         let limit = pixels <= 2560 ? 2560 : pixels <= 4096 ? 4096 : 6144
         Group {
-            if let bitmap {
+            if let bitmap = bitmap ?? preview {
                 let prefs = model.library.preferences
                 let image = Image(decorative: bitmap, scale: 1).resizable().interpolation(.high)
                 Group {
@@ -58,6 +73,7 @@ struct PageView: View {
         .frame(width: frame.width, height: frame.height)
         .accessibilityElement().accessibilityLabel("Page \(index + 1)")
         .task(id: limit) {
+            guard !page.pending else { return }
             let result = await PageCache.shared.render(page, limit: limit, part: part, crop: crop)
             if !Task.isCancelled {
                 bitmap = result
@@ -115,6 +131,11 @@ struct ReaderView: View {
     private var settings: ReaderSettings { prefs.reader }
     private var verticalSlider: Bool { settings.navigatorModes.contains(model.readerLayout.mode) }
     private var pages: [Int] { model.visible }
+    private var nearbyPages: [Int] {
+        guard !model.readerLayout.layout.isStrip, let first = pages.min(), let last = pages.max() else { return [] }
+        return [last + 1, last + 2, first - 1].filter { document.pages.indices.contains($0) }
+    }
+
     private var pageLabel: String {
         let indices = pages.sorted().map { String($0 + 1) }.joined(separator: "–")
         return "\(indices) / \(document.pages.count)"
@@ -219,11 +240,10 @@ struct ReaderView: View {
             try? await Task.sleep(for: .seconds(1.6))
             if !Task.isCancelled { showHint = false }
         }
-        .task(id: pages) {
-            guard !model.readerLayout.layout.isStrip, let last = pages.max() else { return }
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            for index in (last + 1)..<min(document.pages.count, last + 3) {
+        .task(id: nearbyPages.map { document.pages[$0] }) {
+            try? await Task.sleep(for: .milliseconds(35))
+            for index in nearbyPages {
+                guard !Task.isCancelled else { return }
                 _ = await PageCache.shared.image(for: document.pages[index], limit: 2560)
             }
         }

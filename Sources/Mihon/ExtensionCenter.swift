@@ -246,11 +246,7 @@ final class ExtensionCenter {
     func read(_ item: OnlineChapter, manga: OnlineManga, in model: LibraryModel, open: Bool = true) {
         run("Preparing chapter…") {
             let client = try await self.connect()
-            let saved = try await self.save(item, title: manga, api: client, in: model) { self.work = $0 }
-            if open {
-                model.seriesDetail = nil
-                model.open(saved.id)
-            }
+            let saved = try await self.save(item, title: manga, api: client, in: model, open: open) { self.work = $0 }
             if let missing = saved.missingPages {
                 self.status = "\(missing) pages unavailable. Use Retry to fetch them again."
             } else { self.status = "Saved to Library" }
@@ -258,16 +254,12 @@ final class ExtensionCenter {
     }
 
     func save(_ item: OnlineChapter, title: OnlineManga, api: ExtensionAPI, in model: LibraryModel,
-              progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Chapter {
+              open: Bool = false, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> Chapter {
         let chapter = try await api.chapter(title.id, index: item.index)
         guard chapter.id == item.id, chapter.url == item.url, (1...10000).contains(chapter.pageCount) else {
             throw ReadingError("No pages found or the chapter list changed. Refresh the series and try again.")
         }
         let folder = title.folder(in: self.downloads, chapter: item)
-        let missing = try await api.download(chapter, manga: title.id, folder: folder) { done in
-            progress("Downloading \(done) of \(chapter.pageCount) pages…")
-        }
-        try Task.checkCancellation()
         var saved = Chapter(url: folder, series: title.title)
         saved.title = item.name
         saved.author = title.author ?? ""
@@ -275,10 +267,36 @@ final class ExtensionCenter {
         saved.count = chapter.pageCount
         if let origin = saved.origin, let position = model.library.importedPages?[origin] {
             saved.page = min(max(0, position), chapter.pageCount - 1)
-            model.library.importedPages?.removeValue(forKey: origin)
         }
         saved.completed = model.library.onlineRead?.contains(title.origin(for: item)) == true
-        model.library.add([saved])
+        saved.onlineSeries = title.seriesKey
+        saved.chapterLink = item.url
+        if let previous = model.library.chapters.first(where: { $0.id == saved.id }) {
+            saved.page = min(previous.page, chapter.pageCount - 1)
+        }
+        let stream = open ? ChapterStream(saved) : nil
+        if let stream { model.stream = stream }
+        defer {
+            if let stream {
+                stream.finish(in: model)
+                model.stream = nil
+            }
+        }
+        let missing = try await api.download(chapter, manga: title.id, folder: folder, start: saved.page,
+                                             pageReady: { index, page in
+            guard let stream else { return nil }
+            stream.receive(page, at: index, in: model)
+            guard model.active == stream.chapter.id else { return nil }
+            let current = model.page
+            return (current...current + 2).first { position in
+                stream.book.pages.indices.contains(position) && stream.book.pages[position].pending
+            }
+        }) { done in
+            progress("Downloading \(done) of \(chapter.pageCount) pages…")
+        }
+        try Task.checkCancellation()
+        if let origin = saved.origin { model.library.importedPages?.removeValue(forKey: origin) }
+        if !open { model.library.add([saved]) }
         model.edit(saved.id) { itemOnDisk in
             itemOnDisk.missingPages = missing == 0 ? nil : missing
             itemOnDisk.onlineSeries = title.seriesKey

@@ -222,6 +222,64 @@ final class ExtensionTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testReadDisplaysResumePageBeforeDownloadFinishes() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
+        model.library.importedPages = [manga.origin(for: chapter): 4]
+        let saved = try await model.extensions.save(chapter, title: manga, api: api, in: model, open: true) { _ in
+            guard model.document?.pages.contains(where: \.pending) == true else { return }
+            XCTAssertEqual(model.visible, [4])
+            XCTAssertNotNil(model.document?.pages[4].render(limit: 32))
+            XCTAssertEqual(model.document?.pages.count, 8)
+            model.bookmark(4)
+            model.close()
+        }
+        XCTAssertNil(model.active)
+        XCTAssertNil(model.stream)
+        XCTAssertNil(saved.missingPages)
+        XCTAssertEqual(saved.bookmarks, [4])
+        XCTAssertEqual(saved.page, 4)
+        XCTAssertEqual(try Documents.load(saved.url).pages.count, 8)
+    }
+
+    @MainActor
+    func testInterruptedReadPreservesSlotsAndDoesNotMarkTheLastPageRead() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let folder = home.url.appendingPathComponent("Chapter", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var chapter = Chapter(url: folder)
+        chapter.count = 4
+        chapter.onlineSeries = "test"
+        let stream = ChapterStream(chapter)
+        model.stream = stream
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 20, bitsPerSample: 8,
+                                     samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0)
+        let file = folder.appendingPathComponent("000003.png")
+        try XCTUnwrap(image?.representation(using: .png, properties: [:])).write(to: file)
+        stream.receive(try XCTUnwrap(Page.image(file)), at: 2, in: model)
+        XCTAssertNil(model.active)
+        stream.receive(Page.placeholder(stream.book.pages[0].file), at: 0, in: model)
+        XCTAssertEqual(model.active, chapter.id)
+        XCTAssertEqual(model.document?.pairs.groups, [[0, 1], [2], [3]])
+        model.go(3)
+        stream.finish(in: model)
+        XCTAssertEqual(model.current?.missingPages, 3)
+        XCTAssertEqual(model.current?.completed, false)
+        XCTAssertFalse(stream.book.pages.contains(where: \.pending))
+        let reopened = try Documents.load(folder, expectedPages: 4)
+        XCTAssertEqual(reopened.pages.map(\.isMissing), [true, true, false, true])
+        XCTAssertEqual(reopened.pages[2].file.standardizedFileURL, file.standardizedFileURL)
+        XCTAssertEqual(reopened.pages.map(\.size), stream.book.pages.map(\.size))
+    }
+
     func testDownloadAndRetryPreserveOrder() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
@@ -253,7 +311,10 @@ private final class FixturePages: URLProtocol {
         let fail = url.path == "/api/v1/manga/1/chapter/2/page/1"
         let response = HTTPURLResponse(url: url, statusCode: fail ? 500 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !fail {
+        if url.path == "/api/v1/manga/2/chapter/2" {
+            let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
+            client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(chapter))
+        } else if !fail {
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 20, pixelsHigh: 30, bitsPerSample: 8,
                                           samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                           bytesPerRow: 0, bitsPerPixel: 0)!

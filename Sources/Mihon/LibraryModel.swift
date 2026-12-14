@@ -82,6 +82,7 @@ final class LibraryModel {
     var error: String?
     var status: String?
     var document: Document?
+    var stream: ChapterStream?
     var active: URL?
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
     var secondHalf = false
@@ -112,6 +113,10 @@ final class LibraryModel {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: storage.path) {
                 library = try Library.read(Data(contentsOf: storage))
+                if library.preferences.singlePageDefaultApplied == nil {
+                    if library.preferences.layout == .double { library.preferences.layout = .single }
+                    library.preferences.singlePageDefaultApplied = true
+                }
             }
         } catch {
             self.error = "Could not load the library. \(error.localizedDescription)"
@@ -358,32 +363,43 @@ final class LibraryModel {
         loadTask?.cancel()
         loading = true
         autoplay = false
+        func present(_ book: Document) {
+            document = book
+            active = id
+            secondHalf = false
+            zoom = 1
+            let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
+            let start = min(max(0, requested ?? position ?? item.page), book.pages.count - 1)
+            privatePage = incognito ? start : nil
+            edit(id) { chapter in
+                let fields = book.metadata
+                if let title = fields["Title"] {
+                    chapter.title = fields["Number"].map { "\($0) · \(title)" } ?? title
+                }
+                chapter.author = fields["Writer"] ?? chapter.author
+                chapter.series = fields["Series"] ?? chapter.series
+                chapter.bookmarks = chapter.bookmarks.filter { $0 < book.pages.count }
+                chapter.count = book.pages.count
+                chapter.page = min(chapter.page, chapter.count - 1)
+                if !incognito { chapter.record(page: start, count: chapter.count) }
+            }
+            markLastSpread()
+            downloadAhead(after: item)
+        }
+        if let stream, stream.chapter.id == id {
+            present(stream.book)
+            loading = false
+            return
+        }
         loadTask = Task {
-            let work = Task.detached(priority: .userInitiated) { try Documents.load(id) }
+            let work = Task.detached(priority: .userInitiated) {
+                let expected = item.onlineSeries != nil && item.missingPages != nil ? item.count : nil
+                return try Documents.load(id, expectedPages: expected)
+            }
             do {
                 let book = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled else { return }
-                document = book
-                active = id
-                secondHalf = false
-                zoom = 1
-                let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
-                let start = min(max(0, requested ?? position ?? item.page), book.pages.count - 1)
-                privatePage = incognito ? start : nil
-                edit(id) { chapter in
-                    let fields = book.metadata
-                    if let title = fields["Title"] {
-                        chapter.title = fields["Number"].map { "\($0) · \(title)" } ?? title
-                    }
-                    chapter.author = fields["Writer"] ?? chapter.author
-                    chapter.series = fields["Series"] ?? chapter.series
-                    chapter.bookmarks = chapter.bookmarks.filter { $0 < book.pages.count }
-                    chapter.count = book.pages.count
-                    chapter.page = min(chapter.page, chapter.count - 1)
-                    if !incognito { chapter.record(page: start, count: chapter.count) }
-                }
-                markLastSpread()
-                downloadAhead(after: item)
+                present(book)
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "\(item.title) — \(error.localizedDescription)"
@@ -419,7 +435,7 @@ final class LibraryModel {
         markLastSpread()
     }
 
-    private func markLastSpread() {
+    func markLastSpread() {
         if !incognito, let active, current?.missingPages == nil, let count = document?.pages.count, visible.contains(count - 1) {
             edit(active) { $0.completed = true }
         }

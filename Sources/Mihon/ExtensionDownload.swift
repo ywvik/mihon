@@ -3,51 +3,72 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension ExtensionAPI {
-    func download(_ chapter: OnlineChapter, manga: Int, folder: URL,
+    func download(_ chapter: OnlineChapter, manga: Int, folder: URL, start: Int = 0,
+                  pageReady: @MainActor @Sendable (Int, Page) -> Int? = { _, _ in nil },
                   progress: @MainActor @Sendable (Int) -> Void) async throws -> Int {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let files = try Documents.contents(folder)
-        let existing = Set(files.filter { Documents.images.contains($0.pathExtension) }
-            .map { $0.deletingPathExtension().lastPathComponent })
-        let failures = try await withThrowingTaskGroup(of: Bool.self) { group in
+        var existing = [String: URL]()
+        for file in files where Documents.images.contains(file.pathExtension) {
+            existing[file.deletingPathExtension().lastPathComponent] = file
+        }
+        let order = Array(start..<chapter.pageCount) + (0..<start).reversed()
+        let filesByName = existing
+        @Sendable func fetch(_ index: Int) async throws -> (Int, Page) {
+            try Task.checkCancellation()
+            let name = String(format: "%06d", index + 1)
+            if let cached = filesByName[name], let saved = Page.image(cached) { return (index, saved) }
+            let base = folder.appendingPathComponent(name)
+            let marker = base.appendingPathExtension("mihon-missing")
+            let image: Data
+            let ext: String
+            do {
+                image = try await page(manga, chapter: chapter.index, index: index)
+                guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+                      let type = CGImageSourceGetType(source),
+                      let suffix = UTType(type as String)?.preferredFilenameExtension,
+                      Documents.images.contains(suffix) else {
+                    throw ReadingError("Unsupported page format.")
+                }
+                ext = suffix
+            } catch {
+                try Task.checkCancellation()
+                try Data().write(to: marker, options: .atomic)
+                return (index, Page.placeholder(marker))
+            }
+            let file = base.appendingPathExtension(ext)
+            try image.write(to: file, options: .atomic)
+            guard let saved = Page.image(file) else {
+                try FileManager.default.removeItem(at: file)
+                try Data().write(to: marker, options: .atomic)
+                return (index, Page.placeholder(marker))
+            }
+            try? FileManager.default.removeItem(at: marker)
+            return (index, saved)
+        }
+
+        let failures = try await withThrowingTaskGroup(of: (Int, Page).self) { group in
             var failed = 0
             var done = 0
-            for index in 0..<chapter.pageCount {
-                try Task.checkCancellation()
-                if index >= 3, let success = try await group.next() {
-                    if !success { failed += 1 }
-                    done += 1
-                    await progress(done)
-                }
-                group.addTask {
-                    let name = String(format: "%06d", index + 1)
-                    if existing.contains(name) { return true }
-                    let base = folder.appendingPathComponent(name)
-                    let marker = base.appendingPathExtension("mihon-missing")
-                    let image: Data
-                    let ext: String
-                    do {
-                        image = try await page(manga, chapter: chapter.index, index: index)
-                        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
-                              let type = CGImageSourceGetType(source),
-                              let suffix = UTType(type as String)?.preferredFilenameExtension,
-                              Documents.images.contains(suffix) else {
-                            throw ReadingError("Unsupported page format.")
-                        }
-                        ext = suffix
-                    } catch {
-                        try Task.checkCancellation()
-                        try Data().write(to: marker, options: .atomic)
-                        return false
-                    }
-                    try image.write(to: base.appendingPathExtension(ext), options: .atomic)
-                    try? FileManager.default.removeItem(at: marker)
-                    return true
-                }
+            var scheduled = Set(order.prefix(3))
+            var indices = order.dropFirst(3).makeIterator()
+            for index in order.prefix(3) {
+                group.addTask { try await fetch(index) }
             }
-            for try await success in group {
-                if !success { failed += 1 }
+            while let (position, result) = try await group.next() {
+                try Task.checkCancellation()
+                if result.isMissing { failed += 1 }
                 done += 1
+                let requested = await pageReady(position, result)
+                if let requested, scheduled.insert(requested).inserted {
+                    group.addTask { try await fetch(requested) }
+                } else {
+                    while let index = indices.next() {
+                        guard scheduled.insert(index).inserted else { continue }
+                        group.addTask { try await fetch(index) }
+                        break
+                    }
+                }
                 await progress(done)
             }
             return failed
@@ -56,5 +77,47 @@ extension ExtensionAPI {
             throw ReadingError("The extension could not load any pages. Check the source and its settings, then retry.")
         }
         return failures
+    }
+}
+
+@MainActor
+final class ChapterStream {
+    let chapter: Chapter
+    private(set) var book: Document
+    private var remaining: Int
+    private var presented = false
+
+    init(_ chapter: Chapter) {
+        self.chapter = chapter
+        remaining = chapter.count
+        book = Document(pages: Page.slots(in: chapter.url, count: chapter.count, pending: true))
+    }
+
+    func receive(_ page: Page, at index: Int, in model: LibraryModel) {
+        book.replace(page, at: index)
+        if !page.isMissing { remaining -= 1 }
+        if presented {
+            if model.active == chapter.id { model.document = book }
+        } else if !book.pages[chapter.page].pending && remaining < chapter.count {
+            presented = true
+            var item = chapter
+            item.missingPages = remaining == 0 ? nil : remaining
+            model.library.add([item])
+            if let origin = item.origin { model.library.importedPages?.removeValue(forKey: origin) }
+            model.seriesDetail = nil
+            model.open(item.id)
+        }
+    }
+
+    func finish(in model: LibraryModel) {
+        guard presented else { return }
+        if remaining > 0 {
+            for index in book.pages.indices where book.pages[index].pending {
+                book.replace(Page.placeholder(book.pages[index].file), at: index)
+            }
+            if model.active == chapter.id { model.document = book }
+        }
+        model.edit(chapter.id) { $0.missingPages = remaining == 0 ? nil : remaining }
+        if model.active == chapter.id { model.markLastSpread() }
     }
 }

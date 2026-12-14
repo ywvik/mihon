@@ -12,7 +12,8 @@ final class ReaderModeTests: XCTestCase {
         XCTAssertEqual(previous.preferences.defaultLayout.mode, .strip)
         var layout = SeriesLayout(Preferences())
         XCTAssertEqual(layout.mode, .rightToLeft)
-        XCTAssertEqual(layout.layout, .double)
+        XCTAssertEqual(layout.layout, .single)
+        layout.select(.double)
         layout.mode = .vertical
         XCTAssertFalse(layout.reversed)
         layout.mode = .leftToRight
@@ -97,6 +98,22 @@ final class ReaderModeTests: XCTestCase {
         XCTAssertEqual(model.proposedChapter?.id, chapters[1].id)
         model.close()
         XCTAssertNil(model.proposedChapter)
+    }
+
+    @MainActor
+    func testOldPairDefaultChangesOnceAndPreservesCustomLayouts() throws {
+        let home = try ScratchFolder()
+        var library = Library()
+        library.preferences.singlePageDefaultApplied = nil
+        library.preferences.layout = .double
+        library.seriesLayouts = ["custom": SeriesLayout(library.preferences)]
+        try library.backup().write(to: home.url.appendingPathComponent("Library.json"))
+        let model = LibraryModel(home: home.url)
+        XCTAssertEqual(model.library.preferences.layout, .single)
+        XCTAssertEqual(model.library.seriesLayouts?["custom"]?.layout, .double)
+        model.library.preferences.layout = .double
+        model.save()
+        XCTAssertEqual(LibraryModel(home: home.url).library.preferences.layout, .double)
     }
 
     @MainActor

@@ -27,6 +27,7 @@ extension LibraryModel {
                 existing.insert(origin)
             }
         }
+        if let origin = stream?.chapter.origin { existing.insert(origin) }
         for chapter in chapters {
             let job = DownloadJob(manga: manga, chapter: chapter)
             if existing.insert(job.id).inserted { jobs.append(job) }

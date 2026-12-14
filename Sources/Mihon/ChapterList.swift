@@ -132,7 +132,9 @@ struct ChapterList: View {
                 if let scanlator = item.scanlator, !scanlator.isEmpty {
                     Text(scanlator).font(.caption).foregroundStyle(.secondary)
                 }
-                if let missing = saved?.missingPages {
+                if let saved, model.stream?.chapter.id == saved.id {
+                    Text(model.extensions.work ?? "Downloading…").font(.caption).foregroundStyle(.secondary)
+                } else if let missing = saved?.missingPages {
                     Text("\(missing) unavailable").font(.caption).foregroundStyle(.orange)
                 }
             }
@@ -152,7 +154,7 @@ struct ChapterList: View {
             } label: { Image(systemName: read ? "checkmark.circle.fill" : "ellipsis.circle") }.fixedSize()
             if queued { Text("Queued").foregroundStyle(.secondary) }
             else if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
-                if saved.missingPages != nil { Button("Retry") { model.enqueue(manga, chapters: [item]) } }
+                if saved.missingPages != nil && model.stream?.chapter.id != saved.id { Button("Retry") { model.enqueue(manga, chapters: [item]) } }
                 Button(saved.opened == nil ? "Read Offline" : "Resume") {
                     model.seriesDetail = nil
                     model.open(saved.id)

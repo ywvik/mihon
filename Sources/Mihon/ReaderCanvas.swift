@@ -11,7 +11,7 @@ struct ReaderCanvas: NSViewRepresentable {
 
     func updateNSView(_ view: ReaderScrollView, context: Context) {
         model.readerViewport = view
-        view.update(size: size, layout: model.readerLayout, settings: model.readerSettings,
+        view.update(book: document, size: size, layout: model.readerLayout, settings: model.readerSettings,
                     gap: model.library.preferences.gap, zoom: model.zoom,
                     visible: model.visible, secondHalf: model.secondHalf)
     }
@@ -59,7 +59,7 @@ private struct Panel: Hashable {
 
 final class ReaderScrollView: NSScrollView {
     private let model: LibraryModel
-    private let book: Document
+    private var book: Document
     private let stack = PageStack()
     private var panels = [Panel]()
     private var frames = [CGRect]()
@@ -90,32 +90,50 @@ final class ReaderScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(size: CGSize, layout: SeriesLayout, settings: ReaderSettings, gap: Int,
+    func update(book: Document, size: CGSize, layout: SeriesLayout, settings: ReaderSettings, gap: Int,
                 zoom: Double, visible: [Int], secondHalf: Bool) {
         guard size.width > 1, size.height > 1 else { return }
+        var updated = self.book.revision != book.revision
+        if updated {
+            updated = layout.layout.isStrip
+            for (panel, host) in hosts where !book.pages.indices.contains(panel.index) || host.rootView.page != book.pages[panel.index] {
+                updated = true
+                host.removeFromSuperview()
+                hosts.removeValue(forKey: panel)
+                cropped.removeValue(forKey: panel)
+            }
+            self.book = book
+        }
         let newOptions = settings.options(for: layout.layout)
         let changedMode = mode != layout || options.wide != newOptions.wide ||
             options.flipRotation != newOptions.flipRotation || options.invertSplit != newOptions.invertSplit
         let reset = changedMode || options.crop != newOptions.crop
         let resize = viewport != size || self.zoom != zoom || self.gap != gap || self.settings != settings
-        if layout.layout.isStrip && !reset && !resize && !panels.isEmpty { return }
+        if !updated && layout.layout.isStrip && !reset && !resize && !panels.isEmpty { return }
         let indices = layout.layout.isStrip ? Array(book.pages.indices) : visible
         let next = indices.flatMap { index -> [Panel] in
             let parts = PagePart.parts(size: book.pages[index].size, options: newOptions, reversed: layout.reversed)
             if layout.layout.isStrip { return parts.map { Panel(index: index, part: $0) } }
             return [Panel(index: index, part: parts[secondHalf ? parts.count - 1 : 0])]
         }
-        guard reset || resize || next != panels else { return }
-        let restart = reset || next != panels || settings.zoomStart != self.settings.zoomStart
+        guard updated || reset || resize || next != panels else { return }
+        let restart = reset || (next != panels && !updated) || settings.zoomStart != self.settings.zoomStart
         if options.crop != newOptions.crop {
             hosts.values.forEach { $0.removeFromSuperview() }
             hosts.removeAll()
         }
-        let pageChanged = !changedMode && next != panels && !panels.isEmpty
-        if pageChanged && !layout.layout.isStrip && settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let pageChanged = !updated && !changedMode && next != panels && !panels.isEmpty
+        if pageChanged && !next.isEmpty && !layout.layout.isStrip && settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let transition = CATransition()
-            transition.type = .fade
-            transition.duration = 0.16
+            let forward = next[0].index == panels[0].index ? secondHalf : next[0].index > panels[0].index
+            transition.type = .push
+            if layout.layout == .vertical {
+                transition.subtype = forward ? .fromBottom : .fromTop
+            } else {
+                transition.subtype = forward == layout.reversed ? .fromLeft : .fromRight
+            }
+            transition.duration = 0.21
+            transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             stack.layer?.add(transition, forKey: "page")
         }
         mode = layout

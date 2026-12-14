@@ -84,9 +84,9 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(model.filtered.map(\.id), [second.id])
     }
 
-    func testDefaultPairingAndWideArtwork() {
+    func testSinglePageDefaultAndOptionalPairing() {
         let settings = Preferences()
-        XCTAssertEqual(settings.layout, .double)
+        XCTAssertEqual(settings.layout, .single)
         XCTAssertEqual(settings.scale, .fit)
         XCTAssertTrue(settings.rtl)
         let spreads = Spreads(wide: [false, false, false, true, true, false, false, false],
@@ -224,9 +224,11 @@ final class ReadingTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNotNil(model.document)
-        XCTAssertEqual(model.visible, [1, 0])
+        XCTAssertEqual(model.visible, [0])
         model.bookmark(0)
         model.edit(dir) { $0.favorite = true }
+        model.turn(1)
+        XCTAssertEqual(model.visible, [1])
         model.turn(1)
         XCTAssertEqual(model.page, 2)
         XCTAssertEqual(model.current?.completed, true)
@@ -272,6 +274,7 @@ final class ReadingTests: XCTestCase {
     func testSeriesLayoutsFollowChaptersAndRestoreDefaults() throws {
         let temp = try ScratchFolder()
         let model = LibraryModel(home: temp.url)
+        model.library.preferences.layout = .double
         let first = Chapter(url: temp.url.appendingPathComponent("book/1.cbz"), series: "Book")
         let next = Chapter(url: temp.url.appendingPathComponent("book/2.cbz"), series: "Book")
         let other = Chapter(url: temp.url.appendingPathComponent("different/1.cbz"), series: "Book")
@@ -373,6 +376,7 @@ final class ReadingTests: XCTestCase {
         try makePages(in: first)
         try makePages(in: second)
         let model = LibraryModel(home: temp.url)
+        model.library.preferences.layout = .double
         model.library.add(try Documents.discover(root))
         func loaded() async throws {
             for _ in 0..<100 where model.loading {

@@ -40,7 +40,8 @@ enum Appearance: String, Codable, CaseIterable, Identifiable {
 
 struct Preferences: Codable {
     var hiddenShelves: Set<Shelf>?
-    var layout = Layout.double
+    var layout = Layout.single
+    var singlePageDefaultApplied: Bool? = true
     var rtl = true
     var soloCover = false
     var scale = Scale.fit
@@ -97,7 +98,7 @@ struct SeriesLayout: Codable, Equatable {
             switch newValue {
             case .leftToRight, .rightToLeft:
                 rtl = newValue == .rightToLeft
-                layout = paired == false ? .single : .double
+                layout = paired == true ? .double : .single
             case .vertical: layout = .vertical
             case .strip: layout = .strip
             case .gapped: layout = .gapped

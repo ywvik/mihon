@@ -26,8 +26,7 @@ folder become a chapter. For a series, put chapter folders or archives inside on
 add the series folder. Keep local files at their original paths. Encrypted archives and some
 RAR variants are unsupported.
 
-Portrait pages open in right-to-left pairs, with the first page on the right. Wide artwork
-appears alone. Choose **First Page Alone** to realign a volume with a separate cover. Click
+Pages open one at a time, reading right to left. Choose **Two Pages** for pairs with wide artwork shown alone. Choose **First Page Alone** to realign a volume with a separate cover. Click
 the outer thirds of the page to turn, click the middle to hide controls, and double-click
 or pinch to zoom.
 

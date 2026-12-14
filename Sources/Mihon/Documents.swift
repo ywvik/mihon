@@ -7,10 +7,24 @@ struct ReadingError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-struct Page {
+struct Page: Equatable {
     let file: URL
     var pdfIndex: Int?
     let size: CGSize
+
+    var pending = false
+    var isMissing: Bool { file.pathExtension == "mihon-missing" }
+
+    static func placeholder(_ file: URL, pending: Bool = false) -> Page {
+        Page(file: file, size: CGSize(width: 2, height: 3), pending: pending)
+    }
+
+    static func slots(in folder: URL, count: Int, pending: Bool) -> [Page] {
+        (1...count).map { index in
+            let file = folder.appendingPathComponent(String(format: "%06d.mihon-missing", index))
+            return placeholder(file, pending: pending)
+        }
+    }
 
     static func image(_ file: URL) -> Page? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -57,11 +71,24 @@ final class ScratchFolder {
 }
 
 struct Document {
-    let pages: [Page]
+    private(set) var pages: [Page]
+    private(set) var revision = UUID()
+
+    mutating func replace(_ page: Page, at index: Int) {
+        let previous = pages[index].size
+        pages[index] = page
+        revision = UUID()
+        if (previous.width > previous.height) != (page.size.width > page.size.height) {
+            let wide = pages.map { $0.size.width > $0.size.height }
+            pairs = Spreads(wide: wide, double: true, soloCover: false)
+            coverFirst = Spreads(wide: wide, double: true, soloCover: true)
+        }
+    }
+
     var scratch: ScratchFolder?
     var metadata: [String: String]
-    let pairs: Spreads
-    let coverFirst: Spreads
+    private(set) var pairs: Spreads
+    private(set) var coverFirst: Spreads
     let single: Spreads
 
     init(pages: [Page], scratch: ScratchFolder? = nil, metadata: [String: String] = [:]) {
@@ -124,17 +151,27 @@ enum Documents {
         return chapters
     }
 
-    static func load(_ url: URL, coverOnly: Bool = false) throws -> Document {
+    static func load(_ url: URL, coverOnly: Bool = false, expectedPages: Int? = nil) throws -> Document {
         var document: Document
         if url.hasDirectoryPath {
             let entries = try contents(url)
             let pages = entries.lazy.compactMap { entry -> Page? in
                 if !coverOnly && entry.pathExtension == "mihon-missing" {
-                    return Page(file: entry, size: CGSize(width: 2, height: 3))
+                    return Page.placeholder(entry)
                 }
                 return images.contains(entry.pathExtension.lowercased()) ? Page.image(entry) : nil
             }
-            document = Document(pages: Array(pages.prefix(coverOnly ? 1 : Int.max)))
+            if let expectedPages, (1...10000).contains(expectedPages) {
+                var slots = Page.slots(in: url, count: expectedPages, pending: false)
+                for page in pages where !page.isMissing {
+                    guard let number = Int(page.file.deletingPathExtension().lastPathComponent),
+                          (1...expectedPages).contains(number) else { continue }
+                    slots[number - 1] = page
+                }
+                document = Document(pages: slots)
+            } else {
+                document = Document(pages: Array(pages.prefix(coverOnly ? 1 : Int.max)))
+            }
             if let info = entries.first(where: { $0.lastPathComponent.lowercased() == "comicinfo.xml" }),
                let data = try? Data(contentsOf: info) {
                 document.metadata = metadata(data)
