@@ -33,7 +33,7 @@ struct ChapterList: View {
         let batch = filtered.reversed().filter { selection.isEmpty || selection.contains($0.id) }
         return VStack {
             HStack(spacing: 14) {
-                OnlineCover(model: model, manga: manga).frame(width: 62)
+                MangaCover(model: model, manga: manga).frame(width: 62)
                 VStack(alignment: .leading, spacing: 5) {
                     if let author = manga.author, !author.isEmpty {
                         Text(author).font(.headline).lineLimit(1)
@@ -174,7 +174,7 @@ struct ChapterList: View {
                 if enabled { selection.insert(item.id) } else { selection.remove(item.id) }
             })).labelsHidden().toggleStyle(.checkbox)
             if let saved {
-                Cover(item: saved).frame(width: 32).bookCover(radius: 4)
+                MangaCover(model: model, item: saved, chapterPreview: true).frame(width: 32)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).lineLimit(2).fontWeight(.medium).foregroundStyle(read ? .secondary : .primary)

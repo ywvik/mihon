@@ -70,7 +70,7 @@ struct ReadingShelf: View {
                     ForEach(items) { item in
                         Button { model.open(item.id) } label: {
                             HStack(spacing: 15) {
-                                Cover(item: item).frame(width: 77).bookCover(radius: 5)
+                                MangaCover(model: model, item: item).frame(width: 77)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(item.series.isEmpty ? item.title : item.series).font(.headline).lineLimit(2)
                                     if !item.series.isEmpty {

@@ -120,57 +120,23 @@ struct FollowingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(model.shelf == .updates ? "New Chapters" : "Following").font(.title2.bold())
-            if listStyle || model.shelf == .updates {
-                LazyVStack(spacing: 0) {
-                    ForEach(entries) { entry in
-                        Button { model.seriesDetail = entry } label: {
-                            HStack(spacing: 12) {
-                                OnlineCover(model: model, manga: entry.manga).frame(width: 48)
-                                details(entry)
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }.padding(.vertical, 8).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Divider()
-                    }
-                }
-            } else {
-                MangaGrid {
-                    ForEach(entries) { entry in
-                        Button { model.seriesDetail = entry } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                OnlineCover(model: model, manga: entry.manga)
-                                    .overlay(alignment: .topTrailing) {
-                                        if !entry.pending.isEmpty {
-                                            Text("\(entry.pending.count) new").font(.caption.bold())
-                                                .foregroundStyle(.white).padding(7)
-                                                .background(Color.accentColor, in: Capsule()).padding(7)
-                                        }
-                                    }
-                                details(entry)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+            MangaGrid(list: listStyle) {
+                ForEach(entries) { entry in
+                    let subtitle = entry.source == entry.manga.title ? entry.manga.author ?? "" : entry.source
+                    let count = entry.chapters.count
+                    MangaEntry(list: listStyle, cover: MangaCover(model: model, manga: entry.manga),
+                               title: entry.manga.title, subtitle: subtitle,
+                               caption: count == 1 ? "1 chapter" : "\(count) chapters",
+                               open: { model.seriesDetail = entry }) {
+                        if !entry.pending.isEmpty {
+                            Text("\(entry.pending.count) new").font(.caption.bold())
+                                .foregroundStyle(.white).padding(7)
+                                .background(Color.accentColor, in: Capsule())
+                        }
                     }
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-    }
-
-    private func details(_ entry: FollowedSeries) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(entry.manga.title).font(.headline).lineLimit(2)
-            if entry.source != entry.manga.title {
-                Text(entry.source).foregroundStyle(.secondary).lineLimit(1)
-            } else if let author = entry.manga.author, !author.isEmpty, author != entry.manga.title {
-                Text(author).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if !entry.pending.isEmpty && (listStyle || model.shelf == .updates) {
-                Text("\(entry.pending.count) new").font(.caption.weight(.semibold)).foregroundStyle(.tint)
-            } else {
-                Text(entry.chapters.count == 1 ? "1 chapter" : "\(entry.chapters.count) chapters")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
     }
 }
 
@@ -257,7 +223,9 @@ struct SeriesDetail: View {
         .confirmationDialog("Stop following this series?", isPresented: $confirming) {
             Button("Stop Following", role: .destructive) {
                 model.library.subscriptions?.removeValue(forKey: entry.id)
-                Task { await model.seriesCovers.remove(entry.manga) }
+                if !model.library.chapters.contains(where: { $0.coverSeriesKey == entry.id }) {
+                    Task { await model.seriesCovers.remove(entry.manga) }
+                }
                 dismiss()
             }
         } message: { Text("This removes notes and update alerts. Downloaded chapters stay in your library.") }

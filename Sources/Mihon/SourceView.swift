@@ -80,13 +80,9 @@ struct SourceView: View {
             ScrollView {
                 MangaGrid {
                     ForEach(visible) { manga in
-                        Button { center.select(manga, in: model) } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                OnlineCover(model: model, manga: manga)
-                                Text(manga.title).font(.headline).lineLimit(2)
-                                if let author = manga.author { Text(author).foregroundStyle(.secondary).lineLimit(1) }
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        MangaEntry(list: false, cover: MangaCover(model: model, manga: manga),
+                                   title: manga.title, subtitle: manga.author ?? "", caption: "",
+                                   open: { center.select(manga, in: model) }) {}
                     }
                 }.padding(.vertical, 10)
                 if visible.isEmpty && !center.results.isEmpty {

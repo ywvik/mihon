@@ -280,6 +280,53 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(reopened.pages.map(\.size), stream.book.pages.map(\.size))
     }
 
+    func testLegacyDownloadFindsItsCoverBySourceAndKeepsItOffline() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let title = OnlineManga(id: 9, title: "Series", author: nil, description: nil, sourceId: "5", url: "/one")
+        let chapter = OnlineChapter(id: 1, index: 1, name: "First", pageCount: 4, scanlator: nil, url: "/first")
+        var item = Chapter(url: title.folder(in: home.url, chapter: chapter), series: title.title)
+        XCTAssertNil(item.coverSeriesKey)
+        item.origin = title.origin(for: chapter)
+        let key = try XCTUnwrap(item.coverSeriesKey)
+        XCTAssertNil(item.onlineSeries)
+        XCTAssertEqual(key, title.seriesKey)
+        let match = try await api.coverSource(title: item.series, key: key)
+        XCTAssertEqual(match?.id, 9)
+        let store = SeriesCovers(home: home.url)
+        let cover = await store.image(key: key, title: item.series, manga: nil, api: api, keep: true)
+        XCTAssertNotNil(cover)
+        let offline = await SeriesCovers(home: home.url).stored(key)
+        XCTAssertEqual(offline?.width, 20)
+        let unknown = try await api.coverSource(title: item.series, key: String(repeating: "0", count: 64))
+        XCTAssertNil(unknown)
+        let invalid = await store.stored("../../unknown")
+        XCTAssertNil(invalid)
+    }
+
+    func testLongStripCoverSelectsArtworkOutsideTheBlankCenter() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 70, height: 800, bitsPerComponent: 8,
+                                             bytesPerRow: 70, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 70, height: 800))
+        context.setFillColor(gray: 0, alpha: 1)
+        for x in stride(from: 0, to: 70, by: 10) {
+            context.fill(CGRect(x: x, y: 690, width: 5, height: 100))
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        let cover = image.coverPanel()
+        XCTAssertEqual(cover.width, 70)
+        XCTAssertEqual(cover.height, 100)
+        let sample = try XCTUnwrap(CGContext(data: nil, width: 70, height: 100, bitsPerComponent: 8,
+                                             bytesPerRow: 70, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        sample.draw(cover, in: CGRect(x: 0, y: 0, width: 70, height: 100))
+        let pixels = try XCTUnwrap(sample.data?.assumingMemoryBound(to: UInt8.self))
+        XCTAssertLessThan(pixels[50 * 70 + 2], 30)
+        XCTAssertGreaterThan(pixels[50 * 70 + 7], 225)
+    }
+
     func testFollowedCoversSurviveRestartAndStaySeparateFromBrowseResults() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
@@ -422,8 +469,16 @@ private final class FixturePages: URLProtocol {
         let response = HTTPURLResponse(url: url, statusCode: fail ? 500 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if url.path == "/api/graphql" {
-            let empty = #"{"data":{"extensionStores":{"nodes":[]},"sources":{"nodes":[]},"extensions":{"nodes":[]}}}"#
-            client?.urlProtocol(self, didLoad: Data(empty.utf8))
+            let responseBody = """
+            {"data":{
+                "extensionStores":{"nodes":[]},"sources":{"nodes":[]},"extensions":{"nodes":[]},
+                "mangas":{"nodes":[
+                    {"id":3,"sourceId":"2","title":"Series","url":"/one"},
+                    {"id":9,"sourceId":"5","title":"Series","url":"/one"}
+                ]}
+            }}
+            """
+            client?.urlProtocol(self, didLoad: Data(responseBody.utf8))
         } else if url.path == "/api/v1/manga/2/chapter/2" {
             let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
             client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(chapter))

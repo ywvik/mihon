@@ -120,7 +120,7 @@ struct SourceSearch: View {
                                 else { open(manga, in: result) }
                             } label: {
                                 HStack {
-                                    OnlineCover(model: model, manga: manga).frame(width: 36, height: 50)
+                                    MangaCover(model: model, manga: manga).frame(width: 36, height: 50)
                                     Text(manga.title).lineLimit(2)
                                     Spacer()
                                     Image(systemName: "chevron.right").foregroundStyle(.secondary)

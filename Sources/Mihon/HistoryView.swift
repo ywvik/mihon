@@ -27,9 +27,10 @@ extension LibraryModel {
     }
 }
 
-struct HistoryView<Actions: View>: View {
+struct HistoryView<Entry: View>: View {
     @Bindable var model: LibraryModel
-    let actions: (Chapter) -> Actions
+    let list: Bool
+    let entry: (Chapter, @escaping () -> Void) -> Entry
     @State private var removing: Chapter?
     @State private var clearing = false
 
@@ -42,34 +43,20 @@ struct HistoryView<Actions: View>: View {
     var body: some View {
         let calendar = Calendar.current
         let days = Dictionary(grouping: model.history) { calendar.startOfDay(for: $0.opened ?? .distantPast) }
-        List {
-            ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                Section(dayTitle(day)) {
-                    ForEach(days[day] ?? []) { item in
-                        HStack(spacing: 14) {
-                            Button { model.open(item.id) } label: {
-                                HStack(spacing: 14) {
-                                    Cover(item: item).frame(width: 52).clipShape(RoundedRectangle(cornerRadius: 5))
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(item.series.isEmpty ? item.title : item.series).font(.headline)
-                                        let time = item.opened?.formatted(date: .omitted, time: .shortened) ?? ""
-                                        Text([item.series.isEmpty ? "" : item.title, time, "Page \(item.page + 1)"]
-                                            .filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }.contentShape(Rectangle())
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(dayTitle(day)).font(.title2.bold())
+                        MangaGrid(list: list) {
+                            ForEach(days[day] ?? []) { item in
+                                entry(item) { removing = item }
                             }
-                            Button { model.edit(item.id) { $0.favorite.toggle() } } label: {
-                                Image(systemName: item.favorite ? "heart.fill" : "heart")
-                            }.help(item.favorite ? "Remove from favorites" : "Add to favorites")
-                            Button { removing = item } label: { Image(systemName: "trash") }
-                                .help("Remove from History")
-                        }.padding(.vertical, 6).buttonStyle(.plain).contextMenu { actions(item) }
+                        }
                     }
                 }
-            }
+            }.padding(24)
         }
-        .listStyle(.inset)
         .overlay { if days.isEmpty { ContentUnavailableView.search(text: model.query) } }
         .searchable(text: $model.query, prompt: "Search history")
         .toolbar {

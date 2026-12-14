@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Library, Updates and History now show the same manga covers and share your grid, list and cover size choices. Downloaded manga keep their covers offline. Older downloads can recover missing covers from the extension helper.
+
 - Mihon loads the next chapter when you reach the last page. Keep turning pages or scroll down again at the bottom of a long strip to continue. Change when online chapters download in General settings.
 
 - See manga covers in Browse, Following, search and chapter details. Followed covers stay available offline. Change cover size or switch to a list in the library.

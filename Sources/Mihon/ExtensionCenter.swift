@@ -12,6 +12,7 @@ final class ExtensionCenter {
     private(set) var sources = [MangaSource]()
     private(set) var work: String?
     private var task: Task<Void, Never>?
+    @ObservationIgnored private var attemptedCoverStartup = false
     var error: String?
     var storeAddress = ""
     var addingStore = false
@@ -78,6 +79,12 @@ final class ExtensionCenter {
         downloads = home.appendingPathComponent("Downloads/Sources", isDirectory: true)
     }
 
+    func startCoverLookup() {
+        guard !attemptedCoverStartup, runtime.installed else { return }
+        attemptedCoverStartup = true
+        start()
+    }
+
     func start(install: Bool = false) {
         guard !busy, api == nil || !runtime.running else { return }
         run(install ? "Downloading and verifying the helper…" : "Starting extensions…") {
@@ -111,6 +118,7 @@ final class ExtensionCenter {
     func cancel() { task?.cancel() }
 
     func stop() {
+        attemptedCoverStartup = true
         cancel()
         runtime.stop()
         api = nil
@@ -273,6 +281,11 @@ final class ExtensionCenter {
         saved.chapterLink = item.url
         if let previous = model.library.chapters.first(where: { $0.id == saved.id }) {
             saved.page = min(previous.page, chapter.pageCount - 1)
+        }
+        if !model.incognito {
+            Task(priority: .utility) { [seriesCovers = model.seriesCovers] in
+                _ = await seriesCovers.image(for: title, api: api, keep: true)
+            }
         }
         let stream = ChapterStream(saved)
         if open { model.stream = stream }
