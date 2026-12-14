@@ -484,7 +484,7 @@ final class ReadingTests: XCTestCase {
         XCTAssertTrue(viewport.atStripEnd)
         XCTAssertEqual(model.active, first)
         let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                         wheel1: -3, wheel2: 0, wheel3: 0))
+                                         wheel1: 3, wheel2: 0, wheel3: 0))
         viewport.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
         for _ in 0..<100 where model.loading || model.readerViewport == nil {
             try await Task.sleep(for: .milliseconds(10))

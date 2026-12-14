@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed reversed horizontal and vertical scrolling in the reader when Natural Scrolling is on. The change applies to page turns, zoomed pages and long strips.
+- Inverted horizontal and vertical scrolling for page turns, zoomed pages and long strips, with or without Natural Scrolling.
 
 - Save chapter filters, sorting and display choices for each manga, or use them as defaults. See chapter numbers, upload dates and your place in a chapter. Android backups now bring over chapter numbers, dates and translation groups.
 - Download the next 1, 5, 10 or 25 unread chapters, all unread chapters or your bookmarks. Select all chapters, invert a selection or remove several bookmarks at once.

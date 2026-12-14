@@ -61,7 +61,8 @@ private struct Panel: Hashable {
 
 private extension NSEvent {
     var readerScrollEvent: NSEvent {
-        guard isDirectionInvertedFromDevice, let original = cgEvent, let adjusted = original.copy() else {
+        // Natural Scrolling already supplies the inverse of the device movement.
+        guard !isDirectionInvertedFromDevice, let original = cgEvent, let adjusted = original.copy() else {
             return self
         }
         // Adjust the event itself so AppKit panning and page turns use the same direction.

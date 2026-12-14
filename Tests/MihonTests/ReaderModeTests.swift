@@ -3,8 +3,17 @@ import XCTest
 @testable import Mihon
 
 private final class NaturalScrollEvent: NSEvent {
-    var source: CGEvent?
-    override var cgEvent: CGEvent? { source }
+    var movement = CGPoint.zero
+    override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    override var cgEvent: CGEvent? {
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                wheel1: Int32(movement.y), wheel2: Int32(movement.x), wheel3: 0)
+    }
+    override var scrollingDeltaX: CGFloat { movement.x }
+    override var scrollingDeltaY: CGFloat { movement.y }
+    override var phase: NSEvent.Phase { .began }
+    override var momentumPhase: NSEvent.Phase { [] }
+    override var hasPreciseScrollingDeltas: Bool { true }
     override var isDirectionInvertedFromDevice: Bool { true }
 }
 
@@ -123,7 +132,7 @@ final class ReaderModeTests: XCTestCase {
     }
 
     @MainActor
-    func testReaderUsesDeviceDirectionOnBothAxes() async throws {
+    func testReaderInvertsBothAxesForPagesAndPanning() async throws {
         _ = NSApplication.shared
         let home = try ScratchFolder()
         defer { withExtendedLifetime(home) {} }
@@ -154,16 +163,15 @@ final class ReaderModeTests: XCTestCase {
 
         func scroll(x: Int32 = 0, y: Int32 = 0, units: CGScrollEventUnit = .pixel,
                     phase: CGScrollPhase = .began) throws {
-            let input = NaturalScrollEvent()
             let source = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2,
                                                wheel1: y, wheel2: x, wheel3: 0))
             source.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
             source.timestamp = DispatchTime.now().uptimeNanoseconds
-            input.source = source
+            let input = try XCTUnwrap(NSEvent(cgEvent: source))
+            XCTAssertFalse(input.isDirectionInvertedFromDevice)
             viewport.scrollWheel(with: input)
-            let original = try XCTUnwrap(NSEvent(cgEvent: source))
-            XCTAssertEqual(original.scrollingDeltaX, CGFloat(x))
-            XCTAssertEqual(original.scrollingDeltaY, CGFloat(y))
+            XCTAssertEqual(input.scrollingDeltaX, CGFloat(x))
+            XCTAssertEqual(input.scrollingDeltaY, CGFloat(y))
         }
 
         show(.vertical)
@@ -192,6 +200,22 @@ final class ReaderModeTests: XCTestCase {
         try scroll(y: 45)
         XCTAssertEqual(model.page, 1)
         try scroll(y: -45)
+        XCTAssertEqual(model.page, 0)
+
+        let natural = NaturalScrollEvent()
+        show(.vertical)
+        natural.movement = CGPoint(x: 0, y: -60)
+        viewport.scrollWheel(with: natural)
+        XCTAssertEqual(model.page, 1)
+        natural.movement = CGPoint(x: 0, y: 60)
+        viewport.scrollWheel(with: natural)
+        XCTAssertEqual(model.page, 0)
+        show(.leftToRight)
+        natural.movement = CGPoint(x: -60, y: 0)
+        viewport.scrollWheel(with: natural)
+        XCTAssertEqual(model.page, 1)
+        natural.movement = CGPoint(x: 60, y: 0)
+        viewport.scrollWheel(with: natural)
         XCTAssertEqual(model.page, 0)
 
         func pan(x: Int32 = 0, y: Int32 = 0, to target: CGPoint) async throws {
@@ -249,7 +273,7 @@ final class ReaderModeTests: XCTestCase {
             viewport.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: event)))
             host.layoutSubtreeIfNeeded()
         }
-        try wheel(-3)
+        try wheel(3)
         XCTAssertEqual(model.page, 1)
         model.advance(1)
         XCTAssertTrue(model.secondHalf)
