@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open Tracking on a followed series to connect an account, link a title and update your chapter, status or score.
+
 - Import followed series, categories, notes, chapter bookmarks and reading progress from Android .tachibk backups. Refresh with the matching extension installed to reconnect.
 
 - Use ⇧⌘P for incognito reading. See reading time and library totals or clear history in the sidebar’s Settings menu.

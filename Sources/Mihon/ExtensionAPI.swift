@@ -133,7 +133,7 @@ struct ExtensionAPI {
         return data
     }
 
-    private func graph(_ query: String, variables: [String: String] = [:]) async throws -> Data {
+    func graph(_ query: String, variables: [String: String] = [:]) async throws -> Data {
         let body = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         let data = try await request("graphql", body: body)
         struct Problem: Decodable {

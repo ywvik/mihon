@@ -149,6 +149,7 @@ struct SeriesDetail: View {
     @Bindable var model: LibraryModel
     let entry: FollowedSeries
     @State private var category = ""
+    @State private var tracking = false
     @State private var searching = false
     @AppStorage("hideMatureExtensions") private var safeOnly = true
     @State private var confirming = false
@@ -162,6 +163,14 @@ struct SeriesDetail: View {
                 Text(entry.source).foregroundStyle(.secondary)
                 Spacer()
                 if model.extensions.busy { ProgressView().controlSize(.small) }
+                if current.manga.id >= 0 {
+                    Button("Tracking…") {
+                        model.extensions.run("Starting tracking…") {
+                            _ = try await model.extensions.connect()
+                            tracking = true
+                        }
+                    }.disabled(model.extensions.busy)
+                }
                 Button { model.checkUpdates(only: entry.id) } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(model.extensions.busy).help("Refresh chapters")
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -207,6 +216,9 @@ struct SeriesDetail: View {
             }
             ChapterList(model: model, manga: current.manga, chapters: current.chapters)
         }.padding(20).frame(width: 640, height: 510)
+        .sheet(isPresented: $tracking) {
+            if let api = model.extensions.api { TrackingView(api: api, manga: current.manga) }
+        }
         .sheet(isPresented: $searching) {
             if let api = model.extensions.api {
                 let sources = model.extensions.sources.filter { !safeOnly || $0.contentWarning == "SAFE" }
