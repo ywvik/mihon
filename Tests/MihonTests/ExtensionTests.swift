@@ -280,6 +280,30 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(reopened.pages.map(\.size), stream.book.pages.map(\.size))
     }
 
+    func testFollowedCoversSurviveRestartAndStaySeparateFromBrowseResults() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let store = SeriesCovers(home: home.url)
+        let title = OnlineManga(id: 1, title: "One", author: nil, description: nil, sourceId: "5", url: "/one")
+        let other = OnlineManga(id: 1, title: "One", author: nil, description: nil, sourceId: "6", url: "/one")
+        let preview = await store.image(for: title, api: api, keep: false)
+        XCTAssertNotNil(preview)
+        let fresh = SeriesCovers(home: home.url)
+        let privateCopy = await fresh.image(for: title, api: nil, keep: false)
+        XCTAssertNil(privateCopy)
+        _ = await store.image(for: title, api: nil, keep: true)
+        let offline = await fresh.image(for: title, api: nil, keep: true)
+        XCTAssertEqual(offline?.width, 20)
+        XCTAssertEqual(offline?.height, 30)
+        let unrelated = await fresh.image(for: other, api: nil, keep: false)
+        XCTAssertNil(unrelated)
+        await fresh.remove(title)
+        let removed = await fresh.image(for: title, api: nil, keep: false)
+        XCTAssertNil(removed)
+    }
+
     func testDownloadAndRetryPreserveOrder() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]

@@ -60,6 +60,7 @@ final class LibraryModel {
     nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
     let privacy = LibraryLock()
     let extensions: ExtensionCenter
+    let seriesCovers: SeriesCovers
     private let storage: URL
     let backups: URL
     var library = Library() {
@@ -107,6 +108,7 @@ final class LibraryModel {
 
     init(home: URL = LibraryModel.home) {
         extensions = ExtensionCenter(home: home)
+        seriesCovers = SeriesCovers(home: home)
         storage = home.appendingPathComponent("Library.json")
         backups = home.appendingPathComponent("Daily Backups", isDirectory: true)
         do {

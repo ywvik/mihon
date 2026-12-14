@@ -14,7 +14,8 @@ struct SourceView: View {
                     if center.title != nil { center.title = nil }
                     else { center.backToSources() }
                 } label: {
-                    Label(center.title == nil ? "Sources" : source.name, systemImage: "chevron.left")
+                    let back = center.title?.title == source.name ? "Back" : source.name
+                    Label(center.title == nil ? "Sources" : back, systemImage: "chevron.left")
                 }.keyboardShortcut("[")
                 if let title = center.title {
                     Text(title.title).font(.headline).lineLimit(1)
@@ -77,11 +78,11 @@ struct SourceView: View {
                 }
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 134, maximum: 210), spacing: 15, alignment: .top)], spacing: 16) {
+                MangaGrid {
                     ForEach(visible) { manga in
                         Button { center.select(manga, in: model) } label: {
-                            VStack(alignment: .leading) {
-                                OnlineCover(api: api, id: manga.id)
+                            VStack(alignment: .leading, spacing: 8) {
+                                OnlineCover(model: model, manga: manga)
                                 Text(manga.title).font(.headline).lineLimit(2)
                                 if let author = manga.author { Text(author).foregroundStyle(.secondary).lineLimit(1) }
                             }.contentShape(Rectangle())
@@ -115,25 +116,4 @@ struct SourceView: View {
         }
     }
 
-}
-
-struct OnlineCover: View {
-    let api: ExtensionAPI
-    let id: Int
-    @State private var image: NSImage?
-
-    var body: some View {
-        Rectangle().fill(.quaternary).aspectRatio(0.7, contentMode: .fit)
-            .overlay {
-                if let image {
-                    GeometryReader { geometry in
-                        Image(nsImage: image).resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    }
-                } else { Image(systemName: "book.closed").font(.title) }
-            }.bookCover()
-            .task(id: id) {
-                if let bytes = try? await api.thumbnail(id), !Task.isCancelled { image = NSImage(data: bytes) }
-            }
-    }
 }

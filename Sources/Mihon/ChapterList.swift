@@ -32,11 +32,23 @@ struct ChapterList: View {
         }
         let batch = filtered.reversed().filter { selection.isEmpty || selection.contains($0.id) }
         return VStack {
-            if let description = manga.description, !description.isEmpty {
-                Text(description).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            HStack(spacing: 14) {
+                OnlineCover(model: model, manga: manga).frame(width: 62)
+                VStack(alignment: .leading, spacing: 5) {
+                    if let author = manga.author, !author.isEmpty {
+                        Text(author).font(.headline).lineLimit(1)
+                    }
+                    if let description = manga.description, !description.isEmpty {
+                        Text(description).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if !chapters.isEmpty {
+                        startReading(local: local, completed: completed, queued: queued)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.bottom, 6)
             HStack {
-                TextField("Filter \(chapters.count) chapters", text: $query).textFieldStyle(.roundedBorder)
+                let filter = chapters.count == 1 ? "Filter 1 chapter" : "Filter \(chapters.count) chapters"
+                TextField(filter, text: $query).textFieldStyle(.roundedBorder)
                 Menu {
                     Toggle("Oldest first", isOn: $ascending)
                     Divider()
@@ -108,6 +120,40 @@ struct ChapterList: View {
         } message: { Text("Chapters already saved or queued will be skipped.") }
     }
 
+    @ViewBuilder
+    private func startReading(local: [URL: Chapter], completed: Set<URL>, queued: Set<URL>) -> some View {
+        let key = manga.seriesKey
+        let latest = local.values.filter { $0.onlineSeries == key && $0.opened != nil && !$0.completed }
+            .max { ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast) }
+        if let latest, FileManager.default.fileExists(atPath: latest.url.path) {
+            Button {
+                model.seriesDetail = nil
+                model.open(latest.id)
+            } label: { Label("Resume · \(latest.title)", systemImage: "play.fill").lineLimit(1) }
+                .buttonStyle(.link)
+        } else if let next = chapters.last(where: { chapter in
+            let origin = manga.origin(for: chapter)
+            return !(local[origin]?.completed ?? completed.contains(origin))
+        }) {
+            let origin = manga.origin(for: next)
+            let saved = local[origin].flatMap { FileManager.default.fileExists(atPath: $0.url.path) ? $0 : nil }
+            if saved != nil || manga.id >= 0 {
+                Button {
+                    if let saved {
+                        model.seriesDetail = nil
+                        model.open(saved.id)
+                    } else {
+                        model.extensions.read(next, manga: manga, in: model)
+                    }
+                } label: { Label("Read · \(next.name)", systemImage: "play.fill").lineLimit(1) }
+                    .buttonStyle(.link)
+                    .disabled(saved == nil && (model.extensions.busy || queued.contains(origin)))
+            }
+        } else {
+            Label("All caught up", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+        }
+    }
+
     private func clearFilters() {
         query = ""
         unread = false
@@ -127,6 +173,9 @@ struct ChapterList: View {
             Toggle("Select", isOn: Binding(get: { selection.contains(item.id) }, set: { enabled in
                 if enabled { selection.insert(item.id) } else { selection.remove(item.id) }
             })).labelsHidden().toggleStyle(.checkbox)
+            if let saved {
+                Cover(item: saved).frame(width: 32).bookCover(radius: 4)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).lineLimit(2).fontWeight(.medium).foregroundStyle(read ? .secondary : .primary)
                 if let scanlator = item.scanlator, !scanlator.isEmpty {

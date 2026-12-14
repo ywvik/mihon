@@ -157,7 +157,13 @@ struct LibraryView: View {
                         let recent = model.recentSeries
                         if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
                     }
-                    if !follows.isEmpty { FollowingView(model: model, entries: follows) }
+                    if !follows.isEmpty {
+                        FollowingView(model: model, entries: follows)
+                        if !items.isEmpty {
+                            Text("On This Mac").font(.title2.bold())
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
+                        }
+                    }
                     if listStyle || model.selectedSeries != nil || [.bookmarks, .updates].contains(model.shelf) {
                         LazyVStack(spacing: 0) {
                             ForEach(items) { item in
@@ -166,8 +172,7 @@ struct LibraryView: View {
                             }
                         }.padding(.horizontal, 24)
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: coverSize, maximum: coverSize * 1.5),
-                                                     spacing: 20, alignment: .top)], spacing: 24) {
+                        MangaGrid {
                             if model.shelf == .library && model.query.isEmpty {
                                 let groups = Dictionary(grouping: items) { item in
                                     item.series.isEmpty ? item.url : item.url.deletingLastPathComponent()
@@ -331,7 +336,8 @@ private actor Covers {
     init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
     func thumbnail(_ url: URL, index: Int) -> CGImage? {
-        let key = "\(url.absoluteString):\(index)" as NSString
+        let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let key = "\(url.absoluteString):\(index):\(date?.timeIntervalSince1970 ?? 0)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard !Task.isCancelled, let book = try? Documents.load(url, coverOnly: index == 0) else { return nil }
         let page = book.pages.indices.contains(index) ? book.pages[index] : book.pages.first
@@ -346,16 +352,8 @@ struct Cover: View {
     @State private var bitmap: CGImage?
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 6).fill(.quaternary).aspectRatio(0.7, contentMode: .fit)
-            .overlay {
-                if let bitmap {
-                    GeometryReader { proxy in
-                        Image(decorative: bitmap, scale: 1).resizable().scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                    }
-                } else { Image(systemName: "book.closed").font(.title).foregroundStyle(.secondary) }
-            }
-            .accessibilityLabel(item.title)
+        CoverArtwork(title: item.title, image: bitmap)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
             .task(id: "\(item.id):\(item.coverPage ?? 0)") {
                 bitmap = await Covers.shared.thumbnail(item.url, index: item.coverPage ?? 0)
             }

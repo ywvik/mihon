@@ -93,7 +93,9 @@ struct ReadingShelf: View {
             .scrollIndicators(.hidden)
             .contentMargins(.horizontal, 24, for: .scrollContent)
             Divider().padding(.horizontal, 24)
-            Text("All Manga").font(.title2.bold()).padding(.horizontal, 24)
+            if model.matchingSeries.isEmpty {
+                Text("All Manga").font(.title2.bold()).padding(.horizontal, 24)
+            }
         }.padding(.top, 20)
     }
 }

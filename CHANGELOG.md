@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- See manga covers in Browse, Following, search and chapter details. Followed covers stay available offline. Change cover size or switch to a list in the library.
+- Start or resume a series above its chapter list, and see a preview beside each downloaded chapter.
+
 - Start an online chapter as soon as your first or saved page is ready. The remaining pages download while you read.
 
 - Read one page at a time by default, with smooth turns in your reading direction. Two Pages is still available in the reader.

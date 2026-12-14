@@ -54,6 +54,10 @@ struct Page: Equatable {
         }
 
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return Self.thumbnail(source, limit: limit)
+    }
+
+    static func thumbnail(_ source: CGImageSource, limit: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

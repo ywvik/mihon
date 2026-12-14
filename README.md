@@ -77,7 +77,9 @@ Settings to discover new chapters while the app is running. **Catalogs** accepts
 to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
 you have permission to read. For manual tracking, open a followed series and choose **Tracking**.
 
-Select **Follow** on an extension title to save it without downloading chapters. Open it from Library
+Select **Follow** on an extension title to save it without downloading chapters. Its cover stays
+available offline once loaded. Use the library view switcher for a grid or list and Display Options
+to change cover size. Open a followed title from Library
 to add notes and categories, check new releases or change sources. Chapter actions apply to selected
 rows or to all filtered results when there is no selection. Use **Settings → General** to queue
 upcoming chapters while reading. Right-click a completed download to export a CBZ.
@@ -101,7 +103,9 @@ The helper listens on this Mac only, requires per-launch authentication and stop
    **Install**. The menu also lets you refresh the list or install compatible local APK and JAR files.
 3. After installation, select a source in **Sources** or choose **Open** on the installed extension.
    For multilingual extensions, choose the language from the **Open** menu. Open a title and choose **Read**
-   to save a chapter and open it, or use the download button to save it for later.
+   to open the first unread chapter or **Resume** to pick up where you left off. The reader opens
+   when your starting page is ready and saves the remaining pages while you read. Choose a chapter’s
+   download button to save it for later.
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 
 Under **Settings → Extensions**, select the Safe, Mixed and 18+ labels you want to browse.
