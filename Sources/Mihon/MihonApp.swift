@@ -237,6 +237,17 @@ struct SettingsView: View {
                         Text("2 chapters").tag(2)
                         Text("5 chapters").tag(5)
                     }
+                    Toggle("Back up the library daily", isOn: Binding(
+                        get: { model.library.preferences.dailyBackups == true },
+                        set: { model.library.preferences.dailyBackups = $0; model.backupIfDue() }
+                    ))
+                    if model.library.preferences.dailyBackups == true {
+                        Text("Keeps seven local backups while Mihon is open. Books and extensions are excluded.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if FileManager.default.fileExists(atPath: model.backups.path) {
+                        Button("Show Daily Backups in Finder") { NSWorkspace.shared.open(model.backups) }
+                    }
                     ForEach(model.library.folders, id: \.self) { folder in
                         HStack {
                             Text(folder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)

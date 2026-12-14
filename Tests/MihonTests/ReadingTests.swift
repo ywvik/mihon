@@ -270,6 +270,34 @@ final class ReadingTests: XCTestCase {
     }
 
     @MainActor
+    func testDailyBackupsKeepSevenDatesAndLeaveOtherFilesAlone() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let first = Date(timeIntervalSince1970: 1700000000)
+        model.library.add([Chapter(url: home.url.appendingPathComponent("book.cbz"))])
+        model.backupIfDue(now: first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: model.backups.path))
+        model.library.preferences.dailyBackups = true
+        model.incognito = true
+        model.backupIfDue(now: first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: model.backups.path))
+        model.incognito = false
+        model.backupIfDue(now: first)
+        let file = try XCTUnwrap(Documents.contents(model.backups).first)
+        model.library.chapters[0].title = "Changed"
+        model.backupIfDue(now: first)
+        XCTAssertEqual(try Library.read(Data(contentsOf: file)).chapters[0].title, "book")
+        let unrelated = model.backups.appendingPathComponent("Personal.json")
+        try Data().write(to: unrelated)
+        for day in 1...8 { model.backupIfDue(now: first.addingTimeInterval(Double(day) * 86400)) }
+        XCTAssertNil(model.error)
+        let remaining = try Documents.contents(model.backups)
+        XCTAssertEqual(remaining.count, 8)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor
     func testIncognitoDoesNotRecordProgressOrTime() async throws {
         let temp = try ScratchFolder()
         let series = temp.url.appendingPathComponent("Series", isDirectory: true)

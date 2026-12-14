@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Turn on daily backups in General settings to keep the last seven library snapshots on your Mac.
+
 - Remember layout, direction, first-page pairing and scaling for individual series from Reader Options.
 
 - Download up to five chapters ahead while reading followed series. Open Downloads with ⌘J and resume a paused queue when you choose.

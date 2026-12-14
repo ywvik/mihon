@@ -58,6 +58,7 @@ final class LibraryModel {
     nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
     let extensions: ExtensionCenter
     private let storage: URL
+    let backups: URL
     var library = Library() {
         didSet {
             saveTask?.cancel()
@@ -99,6 +100,7 @@ final class LibraryModel {
     init(home: URL = LibraryModel.home) {
         extensions = ExtensionCenter(home: home)
         storage = home.appendingPathComponent("Library.json")
+        backups = home.appendingPathComponent("Daily Backups", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: storage.path) {
@@ -267,6 +269,7 @@ final class LibraryModel {
     }
 
     func refreshIfDue() {
+        backupIfDue()
         let hours = library.preferences.checkHours
         if hours > 0, Date().timeIntervalSince(library.lastCheck ?? .distantPast) >= Double(hours) * 3600 {
             checkUpdates(automatic: true)
@@ -440,6 +443,25 @@ final class LibraryModel {
     }
 
     func magnify(_ factor: Double) { zoom = min(5, max(0.25, zoom * factor)) }
+
+    func backupIfDue(now: Date = Date()) {
+        guard library.preferences.dailyBackups == true, !incognito, !importing,
+              !library.chapters.isEmpty || library.subscriptions?.isEmpty == false else { return }
+        let date = now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let destination = backups.appendingPathComponent("Mihon-\(date).json")
+        let files = FileManager.default
+        guard !files.fileExists(atPath: destination.path) else { return }
+        do {
+            try files.createDirectory(at: backups, withIntermediateDirectories: true)
+            try library.backup().write(to: destination, options: .atomic)
+            let previous = try Documents.contents(backups).filter { file in
+                !file.hasDirectoryPath && file.lastPathComponent.wholeMatch(of: #/Mihon-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json/#) != nil
+            }
+            for expired in previous.dropLast(7) { try files.removeItem(at: expired) }
+        } catch {
+            self.error = "Daily backup failed. \(error.localizedDescription)"
+        }
+    }
 
     func backup() {
         let panel = NSSavePanel()

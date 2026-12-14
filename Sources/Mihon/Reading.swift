@@ -36,6 +36,7 @@ struct Preferences: Codable {
     var skipCompleted: Bool?
     var downloadAhead: Int?
     var hideRead = false
+    var dailyBackups: Bool?
     var checkHours = 0
     var seconds = 10
     var gap = 0
