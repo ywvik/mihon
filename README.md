@@ -4,6 +4,8 @@ An unofficial, personal fork of [Mihon](https://github.com/mihonapp/mihon) for m
 The reader and library are written in Swift with SwiftUI, AppKit, Image I/O and Core Graphics.
 The app uses the archive library shipped with macOS.
 
+See the [Android feature comparison](ANDROID-FEATURES.md) for migration steps, Mac equivalents and remaining gaps.
+
 ## Build and run
 
 With Xcode 15.3 or later selected, run these commands from the repository root.
@@ -32,7 +34,11 @@ or pinch to zoom. The reader menu includes scaling and background options.
 | Shortcut | Action |
 | --- | --- |
 | ⌘O | Add manga |
-| ⌘R | Scan watched folders |
+| ⌘R | Check watched folders and followed series |
+| ⇧⌘L | Remember this series’ layout or return to the default |
+| ⌘J | Manage queued downloads |
+| ⇧⌘K | Lock Mihon when enabled in General settings |
+| ⇧⌘I | Toggle incognito reading |
 | ⇧⌘R | Resume the most recent unfinished series |
 | ⇧⌘E | Manage extensions |
 | ⌘T | Browse page thumbnails and bookmarks |
@@ -58,7 +64,16 @@ of the sidebar to choose which ones appear, open a catalog or manage repositorie
 Right-click a cover to assign categories or mark it read. Set a folder check interval in
 Settings to discover new chapters while the app is running. **Catalogs** accepts HTTPS links
 to public OPDS 1 catalogs and supported book files. No sources are bundled. Use content
-you have permission to read. External tracker sync is not included.
+you have permission to read. For manual tracking, open a followed series and choose **Tracking**.
+
+Select **Follow** on an extension title to save it without downloading chapters. Open it from Library
+to add notes and categories, check new releases or change sources. Chapter actions apply to selected
+rows or to all filtered results when there is no selection. Use **Settings → General** to queue
+upcoming chapters while reading. Right-click a completed download to export a CBZ.
+
+Use the pin button or ⇧⌘L in the reader to keep a separate layout, direction,
+pairing and scale. Disable it to return to your defaults. Incognito reading preserves the previous
+reading position and history. It still saves explicit bookmarks and downloaded files.
 
 ## Extensions
 
@@ -89,7 +104,12 @@ The JSON library backup excludes extension packages and the helper database.
 Library data and downloads live in `~/Library/Application Support/MihonMac/`. **File → Back Up Library**
 saves paths, history, bookmarks, categories and reading settings as JSON. Back up the actual
 books separately. Restore replaces library data and expects the original paths. This format
-is specific to the Mac version.
+is specific to the Mac version. **Settings → General** offers seven rolling daily backups in the
+app’s Daily Backups folder. These are local copies. Keep a separate backup for recovery after a disk failure.
+
+**File → Import Android Backup** merges a .tachibk backup into your current library. Install matching
+extensions and press ⌘R to reconnect the imported series. See the [feature comparison](ANDROID-FEATURES.md)
+for the list of imported fields.
 
 ## Credits
 
