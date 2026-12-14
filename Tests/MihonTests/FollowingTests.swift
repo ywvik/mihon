@@ -4,6 +4,20 @@ import XCTest
 final class FollowingTests: XCTestCase {
     let manga = OnlineManga(id: 5, title: "River", author: "Kai", description: nil, sourceId: "9", url: "/river")
 
+    func testBrowseFilterMatchesSourceAndURLAndRestoresAfterRestart() throws {
+        var library = Library()
+        let other = OnlineManga(id: 6, title: manga.title, author: nil, description: nil, sourceId: "8", url: manga.url)
+        let entries = [manga, other]
+        library.follow(FollowedSeries(manga: manga, source: "Example", chapters: []))
+        XCTAssertEqual(library.browseResults(entries).count, 2)
+        library.hideFollowed = true
+        XCTAssertTrue(library.browseResults([manga]).isEmpty)
+        let restored = try Library.read(library.backup())
+        XCTAssertEqual(restored.browseResults(entries).map(\.id), [other.id])
+        library.hideFollowed = false
+        XCTAssertEqual(library.browseResults(entries).count, 2)
+    }
+
     func chapter(_ number: Int) -> OnlineChapter {
         OnlineChapter(id: number, index: number, name: String(number), pageCount: 1, scanlator: nil, url: "/\(number)")
     }

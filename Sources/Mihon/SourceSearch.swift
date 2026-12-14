@@ -29,6 +29,16 @@ extension ExtensionAPI {
 }
 
 extension Library {
+    var hideFollowed: Bool {
+        get { preferences.hideLibraryEntries == true }
+        set { preferences.hideLibraryEntries = newValue }
+    }
+
+    func browseResults(_ titles: [OnlineManga]) -> [OnlineManga] {
+        guard hideFollowed, let subscriptions else { return titles }
+        return titles.filter { subscriptions[$0.seriesKey] == nil }
+    }
+
     mutating func migrate(_ entry: FollowedSeries, to manga: OnlineManga, source: String,
                           chapters: [OnlineChapter]) throws {
         guard subscriptions?[entry.id] != nil, !chapters.isEmpty,
@@ -72,6 +82,9 @@ struct SourceSearch: View {
     var body: some View {
         let pins = model.library.pinnedSources ?? []
         let targets = sources.filter { !pinnedOnly || pins.contains($0.id) }
+        let visible = matches.map { result in
+            replacing == nil ? model.library.browseResults(result.titles) : result.titles
+        }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(replacing == nil ? "Search Sources" : "Change Source").font(.title2.bold())
@@ -83,6 +96,9 @@ struct SourceSearch: View {
                 if !pins.isEmpty { Toggle("Pinned only", isOn: $pinnedOnly) }
                 Button("Search \(targets.count) sources") { submit() }.disabled(targets.isEmpty)
             }
+            if replacing == nil {
+                Toggle("Hide entries already in library", isOn: $model.library.hideFollowed)
+            }
             if let failure { Text(failure).foregroundStyle(.orange) }
             if submitted.isEmpty {
                 Text("Search the first page of results from each visible source.").foregroundStyle(.secondary)
@@ -90,14 +106,15 @@ struct SourceSearch: View {
             } else {
                 HStack {
                     if matches.count < targets.count { ProgressView().controlSize(.small) }
-                    Text("\(matches.count) of \(targets.count) sources · \(matches.reduce(0) { $0 + $1.titles.count }) results")
+                    Text("\(matches.count) of \(targets.count) sources · \(visible.reduce(0) { $0 + $1.count }) results")
                 }.foregroundStyle(.secondary)
-                List(matches) { result in
+                List(Array(zip(matches, visible)), id: \.0.id) { result, titles in
                     Section("\(result.source.name) · \(result.source.lang.uppercased())") {
-                        if result.titles.isEmpty {
-                            Text(result.failure ?? "No matches").foregroundStyle(.secondary)
+                        if titles.isEmpty {
+                            let message = result.titles.isEmpty ? "No matches" : "All matches are already in your library"
+                            Text(result.failure ?? message).foregroundStyle(.secondary)
                         }
-                        ForEach(result.titles) { manga in
+                        ForEach(titles) { manga in
                             Button {
                                 if replacing != nil { candidate = manga }
                                 else { open(manga, in: result) }

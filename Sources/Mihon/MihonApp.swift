@@ -293,19 +293,22 @@ struct SettingsView: View {
 
 private struct ExtensionSettings: View {
     @Bindable var model: LibraryModel
-    @AppStorage("hideMatureExtensions") private var hideMature = true
+    @AppStorage(ContentFilter.key) private var contentFilter = ContentFilter.initial
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
             Section("Sources") {
-                Toggle("Hide mature sources", isOn: $hideMature)
+                Toggle("Hide entries already in library", isOn: $model.library.hideFollowed)
                 Button("Extension Stores…") {
                     model.close()
                     model.shelf = .extensions
                     model.extensions.manageStores()
                     dismiss()
                 }
+            }
+            Section {
+                ContentFilterPicker(filter: $contentFilter)
             }
             Section {
                 LabeledContent("Suwayomi", value: ExtensionRuntime.version)

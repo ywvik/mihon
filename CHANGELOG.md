@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select Safe, Mixed and 18+ extension labels separately, and choose whether to filter installed sources. New installations still show Safe sources by default.
+
+- Hide titles you already follow when browsing or searching sources. Switch the filter off to reveal the same results instantly.
+
 - History now groups the latest chapter per series by day. Clear a single chapter, a series or all history while keeping progress and bookmarks.
 
 - Read in five modes, including vertical page turns, a seamless long strip and a long strip with adjustable gaps. Right-to-left pairs are still the default.

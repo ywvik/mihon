@@ -8,7 +8,7 @@ struct ExtensionsView: View {
     @State private var filter = ""
     @State private var language = ""
     @State private var installedOnly = false
-    @AppStorage("hideMatureExtensions") private var safeOnly = true
+    @AppStorage(ContentFilter.key) private var contentFilter = ContentFilter.initial
     @State private var confirmation: Confirmation?
 
     private struct Confirmation: Identifiable {
@@ -51,6 +51,12 @@ struct ExtensionsView: View {
             }
         }
         .onAppear { if center.runtime.installed && center.api == nil { center.start() } }
+        .onChange(of: contentFilter) {
+            center.status = nil
+            if let source = center.source, !contentFilter.allows(source.contentWarning, installed: true) {
+                center.backToSources()
+            }
+        }
         .onChange(of: center.section) {
             clearFilters()
             showSearch = false
@@ -90,7 +96,7 @@ struct ExtensionsView: View {
                 switch center.section {
                 case .extensions: packages(api)
                 case .sources:
-                    if let source = center.source {
+                    if let source = center.source, contentFilter.allows(source.contentWarning, installed: true) {
                         SourceView(model: model, center: center, source: source, api: api)
                     } else { sources(api) }
                 case .migrate: migration
@@ -173,7 +179,7 @@ struct ExtensionsView: View {
             } else {
                 TextField("Filter by source name", text: $filter).textFieldStyle(.roundedBorder)
             }
-            Toggle("Hide mature sources", isOn: $safeOnly)
+            ContentFilterPicker(filter: $contentFilter)
             HStack {
                 Button("Clear Filters") { clearFilters() }
                 Spacer()
@@ -194,7 +200,7 @@ struct ExtensionsView: View {
 
     private var visibleSources: [MangaSource] {
         center.sources.filter { source in
-            (language.isEmpty || language == source.lang) && (!safeOnly || source.contentWarning == "SAFE")
+            (language.isEmpty || language == source.lang) && contentFilter.allows(source.contentWarning, installed: true)
                 && (filter.isEmpty || source.name.localizedCaseInsensitiveContains(filter))
         }
     }
@@ -233,7 +239,7 @@ struct ExtensionsView: View {
         let catalog = center.catalog
         let matches = catalog.filter { item in
             (!installedOnly || item.isInstalled) && (language.isEmpty || item.lang == language)
-                && (!safeOnly || item.isInstalled || item.contentWarning == "SAFE")
+                && (item.isInstalled || contentFilter.allows(item.contentWarning))
                 && (filter.isEmpty || item.name.localizedCaseInsensitiveContains(filter) || item.id.localizedCaseInsensitiveContains(filter))
         }
         return VStack(spacing: 0) {
@@ -299,7 +305,7 @@ struct ExtensionsView: View {
 
     @ViewBuilder private func openButton(_ item: SourceExtension) -> some View {
         let registered = center.sources(for: item)
-        let available = registered.filter { !safeOnly || $0.contentWarning == "SAFE" }
+        let available = registered.filter { contentFilter.allows($0.contentWarning, installed: true) }
         if let website = available.first?.website {
             Link(destination: website) { Image(systemName: "globe") }
                 .help("Open website").accessibilityLabel("Open website")
@@ -329,6 +335,9 @@ struct ExtensionsView: View {
                     Button { model.shelf = .browse } label: { Label("Catalogs", systemImage: "globe") }
                 }
                 if visibleSources.isEmpty {
+                    if !center.sources.isEmpty {
+                        Button("Filter sources") { showFilters = true }
+                    }
                     if !filter.isEmpty || !language.isEmpty { Button("Clear Filters") { clearFilters() } }
                     Button("Browse Extensions") { center.showExtensions() }
                 }
@@ -368,9 +377,9 @@ struct ExtensionsView: View {
         } actions: {
             if !filter.isEmpty || !language.isEmpty || (center.section == .extensions && installedOnly) {
                 Button("Clear Filters") { filter = ""; language = ""; installedOnly = false }
-            } else if center.section == .sources && safeOnly {
-                Text("The current content filter hides these sources.").foregroundStyle(.secondary)
-                Button("Browse Extensions") { center.showExtensions() }
+            } else if !center.catalog.isEmpty {
+                Text("Check the allowed content warnings.").foregroundStyle(.secondary)
+                Button("Filter") { showFilters = true }
             } else {
                 Button("Extension stores") { center.manageStores() }
             }

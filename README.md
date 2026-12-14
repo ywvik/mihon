@@ -105,6 +105,12 @@ The helper listens on this Mac only, requires per-launch authentication and stop
    to save a chapter and open it, or use the download button to save it for later.
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 
+Under **Settings → Extensions**, select the Safe, Mixed and 18+ labels you want to browse.
+New installations show Safe by default. Installed packages stay listed for maintenance even
+when their sources are hidden. These labels come from extension authors and can be incomplete.
+Use **Hide entries already in library** to filter followed titles out of catalogs and global
+search. Source migration still shows all matches.
+
 Extensions execute third-party code with your account’s permissions. Only use repositories
 and files you trust. Adding a repository lists its extensions without installing them.
 Prefer repository packages when available.

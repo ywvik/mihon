@@ -3,6 +3,23 @@ import XCTest
 @testable import Mihon
 
 final class ExtensionTests: XCTestCase {
+    func testContentFiltersHandleInstalledSourcesAndUnknownLabels() {
+        var filter: ContentFilter = [.safe, .filterInstalled]
+        XCTAssertTrue(filter.allows("SAFE"))
+        XCTAssertFalse(filter.allows("MIXED"))
+        XCTAssertFalse(filter.allows("NSFW", installed: true))
+        XCTAssertFalse(filter.allows("UNKNOWN"))
+        filter.insert(.mixed)
+        XCTAssertTrue(filter.allows("MIXED"))
+        XCTAssertFalse(filter.allows("NSFW"))
+        filter.remove(.filterInstalled)
+        XCTAssertTrue(filter.allows("NSFW", installed: true))
+        XCTAssertFalse(filter.allows("NSFW"))
+        filter = [.adult, .filterInstalled]
+        XCTAssertTrue(filter.allows("NSFW"))
+        XCTAssertFalse(filter.allows("SAFE", installed: true))
+    }
+
     @MainActor
     func testGlobalSearchKeepsMatchesWhenAnotherSourceFails() async throws {
         let config = URLSessionConfiguration.ephemeral

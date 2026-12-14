@@ -151,7 +151,7 @@ struct SeriesDetail: View {
     @State private var category = ""
     @State private var tracking = false
     @State private var searching = false
-    @AppStorage("hideMatureExtensions") private var safeOnly = true
+    @AppStorage(ContentFilter.key) private var contentFilter = ContentFilter.initial
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
 
@@ -221,7 +221,7 @@ struct SeriesDetail: View {
         }
         .sheet(isPresented: $searching) {
             if let api = model.extensions.api {
-                let sources = model.extensions.sources.filter { !safeOnly || $0.contentWarning == "SAFE" }
+                let sources = model.extensions.sources.filter { contentFilter.allows($0.contentWarning, installed: true) }
                 SourceSearch(model: model, api: api, sources: sources, replacing: current)
             }
         }

@@ -65,18 +65,20 @@ struct SourceView: View {
     }
 
     private var titles: some View {
-        VStack {
+        let visible = model.library.browseResults(center.results)
+        return VStack {
             HStack {
                 TextField("Search \(source.name)", text: $center.search)
                     .textFieldStyle(.roundedBorder).onSubmit { center.fetch() }
                 Button("Search") { center.fetch() }
+                Toggle("Hide library entries", isOn: $model.library.hideFollowed)
                 if !center.search.isEmpty {
                     Button("Clear") { center.search = ""; center.fetch() }
                 }
             }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 134, maximum: 210), spacing: 15, alignment: .top)], spacing: 16) {
-                    ForEach(center.results) { manga in
+                    ForEach(visible) { manga in
                         Button { center.select(manga, in: model) } label: {
                             VStack(alignment: .leading) {
                                 OnlineCover(api: api, id: manga.id)
@@ -86,6 +88,13 @@ struct SourceView: View {
                         }.buttonStyle(.plain)
                     }
                 }.padding(.vertical, 10)
+                if visible.isEmpty && !center.results.isEmpty {
+                    ContentUnavailableView {
+                        Label("Already in your library", systemImage: "books.vertical")
+                    } actions: {
+                        Button("Show All Titles") { model.library.hideFollowed = false }
+                    }
+                }
                 if center.nextPage != nil { Button("Load More") { center.fetch(more: true) } }
             }.overlay {
                 if let failure = center.sourceFailure {
