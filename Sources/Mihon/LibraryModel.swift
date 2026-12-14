@@ -83,6 +83,9 @@ final class LibraryModel {
     var status: String?
     var document: Document?
     var active: URL?
+    @ObservationIgnored weak var readerViewport: ReaderScrollView?
+    var secondHalf = false
+    var proposedChapter: Chapter?
     var zoom = 1.0
     var immersive = false
     var incognito = false {
@@ -342,10 +345,7 @@ final class LibraryModel {
             if library.seriesLayouts?[layoutKey] != nil {
                 library.seriesLayouts?[layoutKey] = newValue
             } else {
-                library.preferences.layout = newValue.layout
-                library.preferences.rtl = newValue.rtl
-                library.preferences.soloCover = newValue.soloCover
-                library.preferences.scale = newValue.scale
+                library.preferences.defaultLayout = newValue
             }
         }
     }
@@ -356,10 +356,11 @@ final class LibraryModel {
         return readerLayout.soloCover ? document.coverFirst : document.pairs
     }
     var page: Int { current?.page ?? 0 }
-    var visible: [Int] { spreads.displayed(at: page, rtl: readerLayout.rtl) }
+    var visible: [Int] { spreads.displayed(at: page, rtl: readerLayout.reversed) }
 
     func open(_ id: URL, at position: Int? = nil, image: URL? = nil) {
         guard let item = library.chapters.first(where: { $0.id == id }) else { return }
+        proposedChapter = nil
         loadTask?.cancel()
         loading = true
         autoplay = false
@@ -370,6 +371,7 @@ final class LibraryModel {
                 guard !Task.isCancelled else { return }
                 document = book
                 active = id
+                secondHalf = false
                 zoom = 1
                 let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
                 let start = min(max(0, requested ?? position ?? item.page), book.pages.count - 1)
@@ -399,6 +401,7 @@ final class LibraryModel {
     func close() {
         loadTask?.cancel()
         loading = false
+        proposedChapter = nil
         privatePage = nil
         active = nil
         document = nil
@@ -408,7 +411,14 @@ final class LibraryModel {
         showPages = false
     }
 
-    func go(_ index: Int) {
+    func go(_ index: Int, second: Bool = false) {
+        guard let document, document.pages.indices.contains(index) else { return }
+        secondHalf = second
+        readerViewport?.jump(to: index)
+        recordPage(index)
+    }
+
+    func recordPage(_ index: Int) {
         guard let active, let document, document.pages.indices.contains(index) else { return }
         if incognito { privatePage = index; return }
         edit(active) { $0.record(page: index, count: document.pages.count) }
@@ -422,19 +432,44 @@ final class LibraryModel {
     }
 
     func arrow(right: Bool, skipChapter: Bool) {
-        let delta = right == readerLayout.rtl ? -1 : 1
-        if skipChapter { chapter(delta) } else { turn(delta) }
+        let delta = right == readerLayout.reversed ? -1 : 1
+        if skipChapter { chapter(delta) } else { advance(delta) }
+    }
+
+    var readerSettings: ReaderSettings {
+        get { library.preferences.reader }
+        set { library.preferences.reader = newValue }
+    }
+
+    func advance(_ delta: Int) {
+        guard !loading else { return }
+        if readerViewport?.pan(delta) != true { turn(delta) }
+    }
+
+    func splits(_ index: Int) -> Bool {
+        guard !readerLayout.layout.isStrip, readerSettings.paged.wide == .split,
+              let document, document.pages.indices.contains(index) else { return false }
+        let size = document.pages[index].size
+        return size.width > size.height
     }
 
     func turn(_ delta: Int) {
         guard !loading else { return }
-        if let next = spreads.turn(from: page, by: delta) { go(next) }
-        else { chapter(delta) }
+        if splits(page), secondHalf == (delta < 0) {
+            secondHalf.toggle()
+        } else if let next = spreads.turn(from: page, by: delta) {
+            go(next, second: delta < 0 && splits(next))
+        } else {
+            chapter(delta, fromPage: true)
+        }
     }
 
-    func chapter(_ delta: Int) {
+    func chapter(_ delta: Int, fromPage: Bool = false) {
+        let title = current?.title
         let chapters = series.filter { chapter in
-            chapter.id == active || library.preferences.skipCompleted != true || !chapter.completed
+            if chapter.id == active { return true }
+            if library.preferences.skipCompleted == true && chapter.completed { return false }
+            return !readerSettings.skipDuplicates || chapter.title != title
         }
         guard let index = chapters.firstIndex(where: { $0.id == active }),
               chapters.indices.contains(index + delta) else {
@@ -442,7 +477,13 @@ final class LibraryModel {
             NSSound.beep()
             return
         }
-        open(chapters[index + delta].id, at: delta > 0 ? 0 : Int.max)
+        let destination = chapters[index + delta]
+        if fromPage && readerSettings.transition {
+            autoplay = false
+            proposedChapter = destination
+        } else {
+            open(destination.id, at: delta > 0 ? 0 : Int.max)
+        }
     }
 
     func bookmark(_ index: Int) {
@@ -452,7 +493,8 @@ final class LibraryModel {
         }
     }
 
-    func magnify(_ factor: Double) { zoom = min(5, max(0.25, zoom * factor)) }
+    var minimumZoom: Double { readerLayout.layout.isStrip && readerSettings.disableZoomOut ? 1 : 0.25 }
+    func magnify(_ factor: Double) { zoom = min(5, max(minimumZoom, zoom * factor)) }
 
     func backupIfDue(now: Date = Date()) {
         guard library.preferences.dailyBackups == true, !incognito, !importing,

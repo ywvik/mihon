@@ -16,11 +16,14 @@ actor PageCache {
     }
 }
 
-private struct PageView: View {
+struct PageView: View {
     let model: LibraryModel
     let page: Page
     let index: Int
     let frame: CGSize
+    let part: PagePart
+    let crop: Bool
+    let measured: (CGSize) -> Void
     @Environment(\.displayScale) var displayScale
     @State private var bitmap: CGImage?
     @State private var failed = false
@@ -37,6 +40,14 @@ private struct PageView: View {
                     else { image }
                 }.saturation(prefs.grayscale == true ? 0 : 1)
                     .brightness(prefs.brightness ?? 0)
+                    .overlay {
+                        let tint = prefs.reader.tint
+                        if tint.enabled {
+                            Color(red: tint.red, green: tint.green, blue: tint.blue).opacity(tint.alpha)
+                                .blendMode(tint.blend.mode)
+                        }
+                    }
+                    .compositingGroup()
             } else if failed {
                 Label("Page \(index + 1) unavailable", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary).padding().background(.regularMaterial)
@@ -47,33 +58,41 @@ private struct PageView: View {
         .frame(width: frame.width, height: frame.height)
         .accessibilityElement().accessibilityLabel("Page \(index + 1)")
         .task(id: limit) {
-            let result = await PageCache.shared.image(for: page, limit: limit)
+            let result = await PageCache.shared.render(page, limit: limit, part: part, crop: crop)
             if !Task.isCancelled {
                 bitmap = result
                 failed = result == nil
+                if crop, let result {
+                    let height = part.size(page.size).height
+                    measured(CGSize(width: height * CGFloat(result.width) / CGFloat(result.height), height: height))
+                }
             }
         }
         .contextMenu {
-            Button("Use as Chapter Cover") {
-                if let active = model.active { model.edit(active) { $0.coverPage = index } }
-            }.disabled(bitmap == nil)
-            if let bitmap {
-                ShareLink(item: Image(decorative: bitmap, scale: 1),
-                          preview: SharePreview("Page \(index + 1)", image: Image(decorative: bitmap, scale: 1)))
-            }
-            Button("Copy Page") {
-                guard let bitmap else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.writeObjects([NSImage(cgImage: bitmap, size: .zero)])
-            }
-            Button("Save Page As…") {
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = "Page \(index + 1).png"
-                panel.allowedContentTypes = [.png]
-                if panel.runModal() == .OK, let url = panel.url, let bitmap {
-                    do { try NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:])?.write(to: url) }
-                    catch { NSApp.presentError(error) }
-                }
+            if model.readerSettings.contextActions { pageActions }
+        }
+    }
+
+    @ViewBuilder private var pageActions: some View {
+        Button("Use as Chapter Cover") {
+            if let active = model.active { model.edit(active) { $0.coverPage = index } }
+        }.disabled(bitmap == nil)
+        if let bitmap {
+            ShareLink(item: Image(decorative: bitmap, scale: 1),
+                      preview: SharePreview("Page \(index + 1)", image: Image(decorative: bitmap, scale: 1)))
+        }
+        Button("Copy Page") {
+            guard let bitmap else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([NSImage(cgImage: bitmap, size: .zero)])
+        }
+        Button("Save Page As…") {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "Page \(index + 1).png"
+            panel.allowedContentTypes = [.png]
+            if panel.runModal() == .OK, let url = panel.url, let bitmap {
+                do { try NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:])?.write(to: url) }
+                catch { NSApp.presentError(error) }
             }
         }
     }
@@ -85,11 +104,16 @@ struct ReaderView: View {
     let document: Document
     @State private var pageText = ""
     @State private var pinch = 1.0
-    @State private var stripPosition: Int?
+    @State private var showSettings = false
+    @State private var showHint = false
+    @State private var flash: Color?
+    @State private var turns = 0
+    @State private var awake: NSObjectProtocol?
     @State private var chapterSearch = ""
-    @Environment(\.displayScale) var displayScale
 
     private var prefs: Preferences { model.library.preferences }
+    private var settings: ReaderSettings { prefs.reader }
+    private var verticalSlider: Bool { settings.navigatorModes.contains(model.readerLayout.mode) }
     private var pages: [Int] { model.visible }
     private var pageLabel: String {
         let indices = pages.sorted().map { String($0 + 1) }.joined(separator: "–")
@@ -104,22 +128,36 @@ struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 GeometryReader { proxy in
-                    Group {
-                        if model.readerLayout.layout == .strip { strip(proxy.size) }
-                        else { spread(proxy.size) }
-                    }
-                    .background(prefs.paper ? Color(white: 0.94) : Color(white: 0.06))
-                    .simultaneousGesture(MagnifyGesture().onChanged { gesture in
-                        model.magnify(gesture.magnification / pinch)
-                        pinch = gesture.magnification
-                    }.onEnded { _ in pinch = 1 })
+                    ReaderCanvas(model: model, document: document, size: proxy.size)
+                        .id(item.id)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .background(settings.background.color)
+                        .overlay {
+                            if verticalSlider && !model.immersive { verticalNavigator(proxy.size) }
+                            if showHint && settings.showZones { zones }
+                            if let flash { flash.allowsHitTesting(false) }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if showHint && settings.showMode {
+                                Text(model.readerLayout.mode.rawValue).padding(10).background(.regularMaterial, in: Capsule())
+                                    .padding(.bottom, 30).allowsHitTesting(false)
+                            }
+                            if settings.showNumber && model.immersive {
+                                Text(pageLabel).monospacedDigit().padding(5).foregroundStyle(.white)
+                                    .background(.black.opacity(0.6), in: Capsule()).padding(6).allowsHitTesting(false)
+                            }
+                        }
+                        .simultaneousGesture(MagnifyGesture().onChanged { gesture in
+                            model.magnify(gesture.magnification / pinch)
+                            pinch = gesture.magnification
+                        }.onEnded { _ in pinch = 1 })
                 }
                 if !model.immersive {
                     footer
                         .frame(maxWidth: 780)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .frame(maxWidth: .infinity)
-                        .background(prefs.paper ? Color(white: 0.94) : Color(white: 0.06))
+                        .background(settings.background.color)
                 }
             }
         }
@@ -143,76 +181,98 @@ struct ReaderView: View {
             }
             Button("Cancel", role: .cancel) { pageText = "" }
         }
-        .onChange(of: model.readerLayout.layout) { model.zoom = 1 }
-        .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.page)") {
-            guard model.autoplay else { return }
-            try? await Task.sleep(for: .seconds(prefs.seconds))
-            if !Task.isCancelled { model.turn(1) }
-        }
-    }
-
-    private func spread(_ size: CGSize) -> some View {
-        let indices = pages
-        let gap = CGFloat(indices.count > 1 ? prefs.gap : 0)
-        let dimensions = indices.map { document.pages[$0].size }
-        let ratios = dimensions.map { $0.width / $0.height }
-        let widthHeight = max(1, size.width - gap) / max(0.01, ratios.reduce(0, +))
-        let height: CGFloat = switch model.readerLayout.scale {
-        case .fit: min(size.height, widthHeight)
-        case .width: widthHeight
-        case .height: size.height
-        case .actual: (dimensions.map(\.height).max() ?? 1) / displayScale
-        }
-        let scaled = max(1, height * model.zoom)
-        let turn = model.readerLayout.rtl ? -1 : 1
-        return ScrollView([.horizontal, .vertical]) {
-            HStack(spacing: gap) {
-                ForEach(indices, id: \.self) { index in
-                    let page = document.pages[index]
-                    let frame = CGSize(width: scaled * page.size.width / page.size.height, height: scaled)
-                    PageView(model: model, page: page, index: index, frame: frame)
-                }
+        .sheet(isPresented: $showSettings) { ReaderSettingsSheet(model: model) }
+        .alert("Change chapter?", isPresented: Binding(get: { model.proposedChapter != nil },
+                                                        set: { if !$0 { model.proposedChapter = nil } }),
+               presenting: model.proposedChapter) { destination in
+            Button("Open Chapter") {
+                let order = model.series.map(\.id)
+                let previous = (order.firstIndex(of: destination.id) ?? 0) < (order.firstIndex(of: item.id) ?? 0)
+                model.open(destination.id, at: previous ? Int.max : 0)
             }
-            .frame(minWidth: size.width, minHeight: size.height)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { model.zoom = model.zoom == 1 ? 1.7 : 1 }
-            .onTapGesture(coordinateSpace: .named("viewport")) { point in
-                if point.x < size.width * 0.35 { model.turn(-turn) }
-                else if point.x > size.width * 0.65 { model.turn(turn) }
-                else { model.immersive.toggle() }
-            }
+            Button("Cancel", role: .cancel) {}
+        } message: { destination in Text(destination.title) }
+        .onChange(of: item.page) {
+            if settings.flash { turns += 1 }
         }
-        .defaultScrollAnchor(model.readerLayout.rtl ? .topTrailing : .topLeading)
-        .coordinateSpace(name: "viewport")
-        .id(indices)
-        .task(id: indices) {
+        .task(id: turns) {
+            flash = nil
+            guard settings.flash, turns > 0, turns.isMultiple(of: max(1, settings.flashInterval)) else { return }
+            let both = settings.flashColor == .both
+            let duration = Duration.milliseconds(settings.flashDuration / (both ? 2 : 1))
+            flash = settings.flashColor == .black ? .black : .white
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            if both {
+                flash = .black
+                try? await Task.sleep(for: duration)
+            }
+            if !Task.isCancelled { flash = nil }
+        }
+        .onChange(of: model.readerLayout.mode) { model.zoom = 1; model.secondHalf = false }
+        .onChange(of: settings.paged.wide) { model.secondHalf = false }
+        .onChange(of: model.minimumZoom) { model.zoom = max(model.minimumZoom, model.zoom) }
+        .onChange(of: settings.keepAwake, initial: true) { updateAwake(settings.keepAwake) }
+        .onDisappear { updateAwake(false) }
+        .task(id: "\(item.id)-\(model.readerLayout.mode)") {
+            showHint = settings.showMode || settings.showZones
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled { showHint = false }
+        }
+        .task(id: pages) {
+            guard !model.readerLayout.layout.isStrip, let last = pages.max() else { return }
             try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled, let next = indices.max().map({ $0 + 1 }) else { return }
-            for index in next..<min(document.pages.count, next + 2) {
+            guard !Task.isCancelled else { return }
+            for index in (last + 1)..<min(document.pages.count, last + 3) {
                 _ = await PageCache.shared.image(for: document.pages[index], limit: 2560)
             }
         }
+        .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.page)") {
+            while model.autoplay && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(prefs.seconds))
+                if !Task.isCancelled { model.advance(1) }
+            }
+        }
     }
 
-    private func strip(_ size: CGSize) -> some View {
-        let width = max(1, min(size.width, 980) * model.zoom)
-        return ScrollView([.horizontal, .vertical]) {
-            LazyVStack(spacing: CGFloat(prefs.gap)) {
-                ForEach(document.pages.indices, id: \.self) { index in
-                    let page = document.pages[index]
-                    let frame = CGSize(width: width, height: width * page.size.height / page.size.width)
-                    PageView(model: model, page: page, index: index, frame: frame).id(index)
+    private func updateAwake(_ enabled: Bool) {
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = enabled ? ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Reading manga") : nil
+    }
+
+    private var zones: some View {
+        let options = settings.options(for: model.readerLayout.layout)
+        return Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            ForEach(0..<3) { row in
+                GridRow {
+                    ForEach(0..<3) { column in
+                        let point = CGPoint(x: (Double(column) + 0.5) / 3, y: (Double(row) + 0.5) / 3)
+                        let action = options.zones.turn(at: point, layout: model.readerLayout, invert: options.inversion)
+                        Text(action == 0 ? "Menu" : action > 0 ? "Next" : "Previous")
+                            .font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background((action == 0 ? Color.gray : action > 0 ? .green : .orange).opacity(0.7))
+                    }
                 }
-            }.scrollTargetLayout().frame(minWidth: size.width)
-        }
-        .scrollPosition(id: $stripPosition, anchor: .top)
-        .onAppear { stripPosition = item.page }
-        .onChange(of: stripPosition) { _, index in
-            if let index, index != item.page { model.go(index) }
-        }
-        .onChange(of: item.page) { _, index in
-            if stripPosition != index { stripPosition = index }
-        }
+            }
+        }.allowsHitTesting(false)
+    }
+
+    private var slider: some View {
+        Slider(value: Binding(get: { Double(item.page) }, set: { model.go(Int($0.rounded())) }),
+               in: 0...Double(max(1, item.count - 1)), step: 1)
+            .disabled(item.count == 1)
+            .environment(\.layoutDirection, !verticalSlider && model.readerLayout.reversed ? .rightToLeft : .leftToRight)
+            .accessibilityLabel("Page")
+    }
+
+    private func verticalNavigator(_ size: CGSize) -> some View {
+        let height = max(80, size.height * CGFloat(settings.navigatorHeight) / 100 - 80)
+        return VStack(spacing: 12) {
+            Button { model.chapter(-1) } label: { Image(systemName: "chevron.up.to.line") }.help("Previous chapter")
+            slider.frame(width: height).rotationEffect(.degrees(90)).frame(width: 22, height: height)
+            Button { model.chapter(1) } label: { Image(systemName: "chevron.down.to.line") }.help("Next chapter")
+        }.buttonStyle(.plain).padding(10).background(.regularMaterial, in: Capsule()).padding(10)
+            .frame(maxWidth: .infinity, alignment: settings.navigatorLeft ? .leading : .trailing)
     }
 
     @ToolbarContentBuilder private var controls: some ToolbarContent {
@@ -221,9 +281,9 @@ struct ReaderView: View {
             Button { model.showChapters.toggle() } label: { Label("Chapters", systemImage: "sidebar.left") }.help("Chapters (⌘I)")
         }
         ToolbarItem(placement: .principal) {
-            Picker("Layout", selection: $model.readerLayout.layout) {
+            Picker("Layout", selection: Binding(get: { model.readerLayout.layout }, set: { model.readerLayout.select($0) })) {
                 ForEach(Layout.allCases) { layout in
-                    Image(systemName: layout.icon).tag(layout).help(layout.rawValue)
+                    Image(systemName: layout.icon).tag(layout).help(layout.title).accessibilityLabel(layout.title)
                 }
             }.labelsHidden().pickerStyle(.segmented)
         }
@@ -231,9 +291,12 @@ struct ReaderView: View {
             Button { model.usesSeriesLayout.toggle() } label: {
                 Label("Remember Layout for This Series", systemImage: model.usesSeriesLayout ? "pin.fill" : "pin")
             }.help(model.usesSeriesLayout ? "Use default layout (⇧⌘L)" : "Remember layout for this series (⇧⌘L)")
-            Button { model.readerLayout.rtl.toggle() } label: {
-                Label("Reading Direction", systemImage: model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line")
-            }.help(model.readerLayout.rtl ? "Right to left" : "Left to right")
+            Menu {
+                ReadingModePicker(layout: $model.readerLayout)
+            } label: {
+                Label("Reading Mode", systemImage: model.readerLayout.layout.isHorizontal
+                      ? (model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line") : "arrow.down.to.line")
+            }.help(model.readerLayout.mode.rawValue)
             Button { model.showPages = true } label: {
                 Label("Page Overview", systemImage: "square.grid.2x2")
             }.help("Page overview (⌘T)")
@@ -241,14 +304,18 @@ struct ReaderView: View {
                 Label("Bookmark", systemImage: item.bookmarks.contains(item.page) ? "bookmark.fill" : "bookmark")
             }.help("Bookmark page \(item.page + 1) (⌘B)")
             Menu {
-                Toggle("Read Right to Left", isOn: $model.readerLayout.rtl)
-                Toggle("First Page Alone", isOn: $model.readerLayout.soloCover)
-                Toggle("Light Background", isOn: $model.library.preferences.paper)
+                Button("Reader Settings…") { showSettings = true }
+                if model.readerLayout.layout == .double { Toggle("First Page Alone", isOn: $model.readerLayout.soloCover) }
+                Picker("Background", selection: $model.readerSettings.background) {
+                    ForEach(ReaderBackground.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Toggle("Incognito Reading", isOn: $model.incognito)
                 DisplayFilters(model: model)
-                Picker("Scaling", selection: $model.readerLayout.scale) {
-                    ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.inline)
+                if !model.readerLayout.layout.isStrip {
+                    Picker("Scaling", selection: $model.readerLayout.scale) {
+                        ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.inline)
+                }
                 Divider()
                 Button("Hide Controls") { model.immersive = true }
                 Button("Toggle Full Screen") { NSApp.keyWindow?.toggleFullScreen(nil) }
@@ -258,17 +325,21 @@ struct ReaderView: View {
     }
 
     private var footer: some View {
-        let delta = model.readerLayout.rtl ? -1 : 1
+        let delta = model.readerLayout.reversed ? -1 : 1
         return HStack(spacing: 13) {
-            Button { model.chapter(-delta) } label: { Image(systemName: "backward.end") }.help("Change chapter")
-            Button { model.turn(-delta) } label: { Image(systemName: "chevron.left") }.help(model.readerLayout.rtl ? "Next" : "Previous")
-            Slider(value: Binding(get: { Double(item.page) }, set: { model.go(Int($0.rounded())) }),
-                   in: 0...Double(max(1, item.count - 1)), step: 1)
-                .disabled(item.count == 1)
-                .environment(\.layoutDirection, model.readerLayout.rtl ? .rightToLeft : .leftToRight)
-                .accessibilityLabel("Page")
-            Button { model.turn(delta) } label: { Image(systemName: "chevron.right") }.help(model.readerLayout.rtl ? "Previous" : "Next")
-            Button { model.chapter(delta) } label: { Image(systemName: "forward.end") }.help("Change chapter")
+            Menu {
+                ReadingModePicker(layout: $model.readerLayout)
+            } label: { Image(systemName: model.readerLayout.layout.icon) }
+                .menuStyle(.borderlessButton).fixedSize().help("Reading mode")
+            if !verticalSlider {
+                Button { model.chapter(-delta) } label: { Image(systemName: "backward.end") }.help("Change chapter")
+            }
+            Button { model.advance(-delta) } label: { Image(systemName: "chevron.left") }.help(delta < 0 ? "Next" : "Previous")
+            if !verticalSlider { slider }
+            Button { model.advance(delta) } label: { Image(systemName: "chevron.right") }.help(delta < 0 ? "Previous" : "Next")
+            if !verticalSlider {
+                Button { model.chapter(delta) } label: { Image(systemName: "forward.end") }.help("Change chapter")
+            }
             Button(pageLabel) { model.jump = true }.monospacedDigit().fixedSize().help("Go to page (⌘G)")
                 .contentTransition(.numericText())
             Divider().frame(height: 16)
@@ -280,17 +351,20 @@ struct ReaderView: View {
                 Button("Reset Zoom") { model.zoom = 1 }
                 Divider()
                 ForEach([0.5, 0.75, 1, 1.25, 1.5, 2, 3], id: \.self) { level in
-                    Button(level.formatted(.percent)) { model.zoom = level }
+                    Button(level.formatted(.percent)) { model.zoom = level }.disabled(level < model.minimumZoom)
                 }
             } label: {
                 Text(model.zoom.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
             }.menuStyle(.borderlessButton).fixedSize().help("Zoom")
+            Button { showSettings = true } label: { Image(systemName: "gearshape") }.help("Reader settings")
             Button { model.immersive = true } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
             }.help("Hide controls (⇧⌘H)")
-        }.buttonStyle(.plain).padding(.horizontal, 18).frame(height: 39)
+        }.buttonStyle(.plain)
+            .foregroundStyle(settings.background == .white ? Color.black : Color.white)
+            .padding(.horizontal, 18).frame(height: 39)
             .modifier(ReaderBar())
-            .environment(\.colorScheme, prefs.paper ? .light : .dark)
+            .environment(\.colorScheme, settings.background == .white ? .light : .dark)
     }
 
     private var chapters: some View {

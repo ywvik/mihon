@@ -2,18 +2,34 @@ import Foundation
 
 enum Layout: String, Codable, CaseIterable, Identifiable {
     case double = "Two Pages", single = "Single Page", strip = "Continuous"
+    case vertical = "Paged (vertical)", gapped = "Long strip with gaps"
+
     var id: Self { self }
+    var isStrip: Bool { self == .strip || self == .gapped }
+    var isHorizontal: Bool { self == .double || self == .single }
+    var title: String { self == .strip ? "Long strip" : rawValue }
     var icon: String {
         switch self {
         case .double: "book"
         case .single: "doc"
-        case .strip: "rectangle.split.1x2"
+        case .strip: "rectangle.portrait"
+        case .vertical: "arrow.up.and.down.square"
+        case .gapped: "rectangle.split.1x2"
         }
     }
 }
 
+enum ReadingMode: String, Codable, CaseIterable {
+    case leftToRight = "Paged (left to right)"
+    case rightToLeft = "Paged (right to left)"
+    case vertical = "Paged (vertical)"
+    case strip = "Long strip"
+    case gapped = "Long strip with gaps"
+}
+
 enum Scale: String, Codable, CaseIterable, Identifiable {
     case fit = "Fit Page", width = "Fit Width", height = "Fit Height", actual = "Actual Size"
+    case stretch = "Stretch", smart = "Smart Fit"
     var id: Self { self }
 }
 
@@ -30,6 +46,22 @@ struct Preferences: Codable {
     var scale = Scale.fit
     var appearance = Appearance.system
     var paper = false
+    var readerSettings: ReaderSettings?
+    var reader: ReaderSettings {
+        get { readerSettings ?? ReaderSettings(background: paper ? .white : .black) }
+        set { readerSettings = newValue }
+    }
+    var paired: Bool?
+    var defaultLayout: SeriesLayout {
+        get { SeriesLayout(self) }
+        set {
+            layout = newValue.layout
+            rtl = newValue.rtl
+            soloCover = newValue.soloCover
+            scale = newValue.scale
+            paired = newValue.paired
+        }
+    }
     var grayscale: Bool?
     var invert: Bool?
     var brightness: Double?
@@ -42,17 +74,47 @@ struct Preferences: Codable {
     var gap = 0
 }
 
-struct SeriesLayout: Codable {
+struct SeriesLayout: Codable, Equatable {
     var layout: Layout
     var rtl: Bool
     var soloCover: Bool
     var scale: Scale
+    var paired: Bool?
+
+    var reversed: Bool { layout.isHorizontal && rtl }
+    var mode: ReadingMode {
+        get {
+            switch layout {
+            case .single, .double: rtl ? .rightToLeft : .leftToRight
+            case .vertical: .vertical
+            case .strip: .strip
+            case .gapped: .gapped
+            }
+        }
+        set {
+            if layout.isHorizontal { paired = layout == .double }
+            switch newValue {
+            case .leftToRight, .rightToLeft:
+                rtl = newValue == .rightToLeft
+                layout = paired == false ? .single : .double
+            case .vertical: layout = .vertical
+            case .strip: layout = .strip
+            case .gapped: layout = .gapped
+            }
+        }
+    }
+
+    mutating func select(_ choice: Layout) {
+        if layout.isHorizontal { paired = layout == .double }
+        layout = choice
+    }
 
     init(_ preferences: Preferences) {
         layout = preferences.layout
         rtl = preferences.rtl
         soloCover = preferences.soloCover
         scale = preferences.scale
+        paired = preferences.paired
     }
 }
 

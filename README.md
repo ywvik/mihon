@@ -29,7 +29,17 @@ RAR variants are unsupported.
 Portrait pages open in right-to-left pairs, with the first page on the right. Wide artwork
 appears alone. Choose **First Page Alone** to realign a volume with a separate cover. Click
 the outer thirds of the page to turn, click the middle to hide controls, and double-click
-or pinch to zoom. The reader menu includes scaling and background options.
+or pinch to zoom.
+
+Use the reading mode menu at the lower left to choose **Paged (left to right)**, **Paged (right to left)**,
+**Paged (vertical)**, **Long strip** or **Long strip with gaps**. The horizontal modes support either
+one page or a pair. The vertical pager turns one page per gesture. In either strip, scrolling is continuous
+and the arrow keys and Space advance three quarters of the window. The remaining overlap keeps your place
+in tall panels. The slider and page overview still jump by page.
+
+Open the gear at the lower right for **Reading mode**, **General** and **Custom filter**. The pin saves
+mode, direction, scale and pairing for the series. Tap zones, border cropping, wide-page handling and
+display settings are shared, with separate controls for paged and long-strip reading.
 
 | Shortcut | Action |
 | --- | --- |
@@ -44,13 +54,14 @@ or pinch to zoom. The reader menu includes scaling and background options.
 | ⌘T | Browse page thumbnails and bookmarks |
 | ⌘L or Esc | Go to the library / close controls or return to the previous view |
 | ← / → | Turn according to reading direction |
-| Space / ⇧Space | Next / previous spread |
+| Space / ⇧Space or ↓ / ↑ | Advance / go back, scrolling within a tall page first |
 | ⌘] / ⌘[ | Next / previous chapter |
 | Home / End | First / last page |
 | ⌘G | Jump to a page |
 | ⌘B | Toggle a bookmark |
 | ⌘I | Chapters and saved pages |
-| ⌘1 / ⌘2 / ⌘3 | Two pages / single page / continuous |
+| ⌘1 / ⌘2 / ⌘3 | Two pages / single page / long strip |
+| ⌘4 / ⌘5 | Paged vertically / long strip with gaps |
 | ⇧⌘D / ⇧⌘P | Reverse direction / shift pairing |
 | ⌘= / ⌘− / ⌘0 | Zoom in / out / reset |
 | ⇧⌘H / ⌃⌘F | Hide controls / toggle full screen |

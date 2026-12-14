@@ -78,9 +78,9 @@ extension LibraryModel {
         switch event.keyCode {
         case 123, 124:
             arrow(right: event.keyCode == 124, skipChapter: shift)
-        case 49: turn(shift ? -1 : 1)
-        case 116: turn(-1)
-        case 121: turn(1)
+        case 49: advance(shift ? -1 : 1)
+        case 126, 116: advance(-1)
+        case 125, 121: advance(1)
         case 115: go(0)
         case 119: go((document?.pages.count ?? 1) - 1)
         case 53:
@@ -121,8 +121,8 @@ struct ReaderCommands: Commands {
         }
         CommandMenu("Reader") {
             Group {
-                Button("Next Spread") { model.turn(1) }.keyboardShortcut(.space, modifiers: [])
-                Button("Previous Spread") { model.turn(-1) }.keyboardShortcut(.space, modifiers: .shift)
+                Button("Advance") { model.advance(1) }.keyboardShortcut(.space, modifiers: [])
+                Button("Go Back") { model.advance(-1) }.keyboardShortcut(.space, modifiers: .shift)
                 Button("Next Chapter") { model.chapter(1) }.keyboardShortcut("]")
                 Button("Previous Chapter") { model.chapter(-1) }.keyboardShortcut("[")
                 Button("Page Overview") { model.showPages = true }.keyboardShortcut("t")
@@ -131,12 +131,14 @@ struct ReaderCommands: Commands {
                 Button("Show Chapters") { model.showChapters.toggle() }.keyboardShortcut("i")
                 Divider()
                 ForEach(Array(Layout.allCases.enumerated()), id: \.offset) { index, layout in
-                    Button(layout.rawValue) { model.readerLayout.layout = layout }
+                    Button(layout.title) { model.readerLayout.select(layout) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                 }
                 Toggle("Remember Layout for This Series", isOn: $model.usesSeriesLayout)
                     .keyboardShortcut("l", modifiers: [.command, .shift])
-                Button("Reverse Direction") { model.readerLayout.rtl.toggle() }.keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Reverse Direction") { model.readerLayout.rtl.toggle() }
+                    .disabled(!model.readerLayout.layout.isHorizontal)
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Shift Page Pairing") { model.readerLayout.soloCover.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
                 Divider()
                 Button("Zoom In") { model.magnify(1.2) }.keyboardShortcut("=")
@@ -204,10 +206,10 @@ struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
         ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
-        ("Turn in reading direction", "←  /  →"), ("Next or previous spread", "Space  /  ⇧ Space"),
+        ("Turn in reading direction", "←  /  →"), ("Advance or go back", "↓  /  ↑  ·  Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
-        ("Two pages, single, continuous", "⌘ 1  /  2  /  3"), ("Reverse reading direction", "⇧ ⌘ D"),
+        ("Two pages, single, long strip", "⌘ 1  /  2  /  3"), ("Vertical pages, strip with gaps", "⌘ 4  /  5"), ("Reverse reading direction", "⇧ ⌘ D"),
         ("Remember series layout", "⇧ ⌘ L"), ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
         ("Hide controls", "⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
     ]
@@ -281,22 +283,8 @@ struct SettingsView: View {
                     }
                 }
             }.formStyle(.grouped).tabItem { Label("General", systemImage: "gearshape") }
-            Form {
-                Section("Reader") {
-                    Picker("Layout", selection: $model.library.preferences.layout) {
-                        ForEach(Layout.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Picker("Scaling", selection: $model.library.preferences.scale) {
-                        ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Toggle("Read right to left", isOn: $model.library.preferences.rtl)
-                    Toggle("Show first page alone", isOn: $model.library.preferences.soloCover)
-                    Toggle("Light page background", isOn: $model.library.preferences.paper)
-                    DisplayFilters(model: model)
-                    Stepper("Page gap · \(model.library.preferences.gap) pt", value: $model.library.preferences.gap, in: 0...40, step: 2)
-                    Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
-                }
-            }.formStyle(.grouped).tabItem { Label("Reader", systemImage: "book") }
+            ReaderPreferencesView(model: model, layout: $model.library.preferences.defaultLayout)
+                .tabItem { Label("Reader", systemImage: "book") }
             ExtensionSettings(model: model)
                 .tabItem { Label("Extensions", systemImage: "puzzlepiece.extension") }
         }.frame(width: 510, height: 350)
