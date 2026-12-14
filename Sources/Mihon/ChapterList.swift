@@ -5,11 +5,9 @@ struct ChapterList: View {
     let manga: OnlineManga
     let chapters: [OnlineChapter]
     @State private var query = ""
-    @State private var ascending = false
-    @State private var unread = false
-    @State private var downloaded = false
-    @State private var bookmarked = false
-    @State private var scanlator = ""
+    @State private var settings = false
+    @State private var pendingDownloads = [OnlineChapter]()
+    @State private var nothingToDownload = false
     @State private var selection = Set<Int>()
     @State private var confirmBatch = false
 
@@ -21,16 +19,10 @@ struct ChapterList: View {
         let groups = Set(chapters.compactMap(\.scanlator)).filter { !$0.isEmpty }.sorted()
         let stars = model.library.starredChapters ?? []
         let completed = model.library.onlineRead ?? []
-        let filtered = chapters.filter { item in
-            if !query.isEmpty && !item.name.localizedCaseInsensitiveContains(query) { return false }
-            if !scanlator.isEmpty && item.scanlator != scanlator { return false }
-            if !unread && !downloaded && !bookmarked { return true }
-            let origin = manga.origin(for: item)
-            if unread && (local[origin]?.completed ?? completed.contains(origin)) { return false }
-            if downloaded && local[origin] == nil { return false }
-            return !bookmarked || stars.contains(origin)
-        }
-        let batch = filtered.reversed().filter { selection.isEmpty || selection.contains($0.id) }
+        let options = model.library.options(for: manga.seriesKey)
+        let filtered = options.filtered(chapters, query: query, manga: manga,
+                                        local: local, completed: completed, stars: stars)
+        let batch = selection.isEmpty ? filtered : filtered.filter { selection.contains($0.id) }
         return VStack {
             HStack(spacing: 14) {
                 MangaCover(model: model, manga: manga).frame(width: 62)
@@ -49,40 +41,36 @@ struct ChapterList: View {
             HStack {
                 let filter = chapters.count == 1 ? "Filter 1 chapter" : "Filter \(chapters.count) chapters"
                 TextField(filter, text: $query).textFieldStyle(.roundedBorder)
-                Menu {
-                    Toggle("Oldest first", isOn: $ascending)
-                    Divider()
-                    Toggle("Unread", isOn: $unread)
-                    Toggle("Downloaded", isOn: $downloaded)
-                    Toggle("Bookmarked", isOn: $bookmarked)
-                    if !groups.isEmpty {
-                        Picker("Translation group", selection: $scanlator) {
-                            Text("All").tag("")
-                            ForEach(groups, id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                    Button("Clear Filters") { clearFilters() }
-                } label: { Image(systemName: "line.3.horizontal.decrease.circle") }.fixedSize().help("Filter and sort")
+                if options.hasFilters || !query.isEmpty {
+                    Text("\(filtered.count) of \(chapters.count)").foregroundStyle(.secondary)
+                    Button(action: clearFilters) { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).help("Clear filters and search")
+                }
+                Button { settings = true } label: {
+                    Image(systemName: options.hasFilters
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+                .help("Filter, sort and display chapters")
+                .popover(isPresented: $settings) {
+                    ChapterSettings(model: model, series: manga.seriesKey, groups: groups)
+                }
+                if manga.id >= 0 { downloadMenu(batch) }
                 Menu(selection.isEmpty ? "Actions" : "\(batch.count) selected") {
-                    if manga.id >= 0 {
-                        Button("Download Next Unread") {
-                            let next = batch.first { item in
-                                let origin = manga.origin(for: item)
-                                return !(local[origin]?.completed ?? completed.contains(origin)) && local[origin] == nil
-                            }
-                            if let next { model.enqueue(manga, chapters: [next]) }
-                        }
-                        Button("Download \(batch.count) Chapters…") { confirmBatch = true }
-                    }
+                    Button("Select All") { selection = Set(filtered.map(\.id)) }
+                    Button("Invert Selection") { selection = Set(filtered.map(\.id)).subtracting(selection) }
+                    Button("Clear Selection") { selection.removeAll() }.disabled(selection.isEmpty)
                     Divider()
                     Button("Mark \(batch.count) as Read") { mark(batch, read: true) }
                     Button("Mark \(batch.count) as Unread") { mark(batch, read: false) }
-                    Button("Bookmark \(batch.count) Chapters") {
+                    Button("Bookmark Chapters") {
                         model.library.starredChapters = stars.union(batch.map(manga.origin))
                         selection.removeAll()
                     }
-                    Button("Clear Selection") { selection.removeAll() }.disabled(selection.isEmpty)
-                }.fixedSize().disabled(batch.isEmpty)
+                    Button("Remove Bookmarks") {
+                        model.library.starredChapters = stars.subtracting(batch.map(manga.origin))
+                        selection.removeAll()
+                    }
+                }.fixedSize().disabled(filtered.isEmpty)
             }
             if filtered.isEmpty {
                 if model.extensions.busy { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -94,20 +82,22 @@ struct ChapterList: View {
                             if model.seriesDetail != nil { model.checkUpdates(only: manga.seriesKey) }
                             else { model.extensions.select(manga, in: model) }
                         }
-                    }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView {
                         Label("No matching chapters", systemImage: "magnifyingglass")
                     } actions: { Button("Clear Filters") { clearFilters() } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(ascending ? Array(filtered.reversed()) : filtered) { chapter in
+                        ForEach(options.ordered(filtered)) { chapter in
                             let origin = manga.origin(for: chapter)
                             let saved = local[origin]
                             row(chapter, origin: origin, saved: saved, queued: queued.contains(origin),
-                                read: saved?.completed ?? completed.contains(origin), starred: stars.contains(origin))
+                                read: saved?.completed ?? completed.contains(origin), starred: stars.contains(origin),
+                                options: options)
                             Divider()
                         }
                     }.padding(.horizontal, 6)
@@ -115,9 +105,53 @@ struct ChapterList: View {
             }
         }
         .onChange(of: filtered.map(\.id)) { selection.formIntersection(filtered.map(\.id)) }
-        .confirmationDialog("Download \(batch.count) chapters?", isPresented: $confirmBatch) {
-            Button("Download") { model.enqueue(manga, chapters: batch); selection.removeAll() }
-        } message: { Text("Chapters already saved or queued will be skipped.") }
+        .confirmationDialog(downloadPrompt, isPresented: $confirmBatch, titleVisibility: .visible) {
+            Button("Download") { queue(pendingDownloads) }
+        } message: { Text("Chapters will download in reading order.") }
+        .alert("Nothing to Download", isPresented: $nothingToDownload) {
+            Button("OK") {}
+        } message: {
+            Text("No matching chapters need downloading. Check your filters and selection.")
+        }
+    }
+
+    private var downloadPrompt: String {
+        pendingDownloads.count == 1 ? "Download this chapter?" : "Download \(pendingDownloads.count) chapters?"
+    }
+
+    private func downloadMenu(_ batch: [OnlineChapter]) -> some View {
+        Menu {
+            Button("Next Unread Chapter") { request(.unread(1), from: batch) }
+            ForEach([5, 10, 25], id: \.self) { limit in
+                Button("Next \(limit) Unread Chapters…") { request(.unread(limit), from: batch) }
+            }
+            Divider()
+            Button("Unread Chapters…") { request(.unread(nil), from: batch) }
+            Button("Bookmarked Chapters…") { request(.bookmarked, from: batch) }
+            Button(selection.isEmpty ? "All Shown Chapters…" : "Selected Chapters…") {
+                request(.all, from: batch)
+            }
+        } label: { Image(systemName: "arrow.down.circle") }
+        .fixedSize()
+        .disabled(batch.isEmpty)
+        .help("Download selected or visible chapters")
+    }
+
+    private func request(_ choice: ChapterDownload, from batch: [OnlineChapter]) {
+        let candidates = model.downloadCandidates(manga, chapters: batch, choice: choice)
+        if candidates.isEmpty {
+            nothingToDownload = true
+        } else if case .unread(1) = choice {
+            queue(candidates)
+        } else {
+            pendingDownloads = candidates
+            confirmBatch = true
+        }
+    }
+
+    private func queue(_ items: [OnlineChapter]) {
+        model.enqueue(manga, chapters: items)
+        selection.removeAll()
     }
 
     @ViewBuilder
@@ -156,10 +190,10 @@ struct ChapterList: View {
 
     private func clearFilters() {
         query = ""
-        unread = false
-        bookmarked = false
-        downloaded = false
-        scanlator = ""
+        var options = model.library.options(for: manga.seriesKey)
+        guard options.hasFilters else { return }
+        options.clearFilters()
+        model.library.setOptions(options, for: manga.seriesKey)
     }
 
     private func mark(_ items: [OnlineChapter], read: Bool) {
@@ -167,19 +201,35 @@ struct ChapterList: View {
         selection.removeAll()
     }
 
+    private func metadata(_ item: OnlineChapter, saved: Chapter?, options: ChapterOptions) -> String {
+        var details = [String]()
+        if let saved, !saved.completed, saved.page > 0, saved.page < saved.count {
+            details.append("Page \(saved.page + 1) of \(saved.count)")
+        }
+        if options.showDates, let date = item.uploaded {
+            details.append(date.formatted(date: .abbreviated, time: .omitted))
+        }
+        if options.showGroups, let group = item.scanlator, !group.isEmpty {
+            details.append(group)
+        }
+        return details.joined(separator: " · ")
+    }
+
     private func row(_ item: OnlineChapter, origin: URL, saved: Chapter?, queued: Bool,
-                     read: Bool, starred: Bool) -> some View {
+                     read: Bool, starred: Bool, options: ChapterOptions) -> some View {
         HStack {
             Toggle("Select", isOn: Binding(get: { selection.contains(item.id) }, set: { enabled in
                 if enabled { selection.insert(item.id) } else { selection.remove(item.id) }
             })).labelsHidden().toggleStyle(.checkbox)
-            if let saved {
+            if options.showThumbnails, let saved {
                 MangaCover(model: model, item: saved, chapterPreview: true).frame(width: 32)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).lineLimit(2).fontWeight(.medium).foregroundStyle(read ? .secondary : .primary)
-                if let scanlator = item.scanlator, !scanlator.isEmpty {
-                    Text(scanlator).font(.caption).foregroundStyle(.secondary)
+                Text(item.title(numberOnly: options.numberOnly)).lineLimit(2).fontWeight(.medium)
+                    .foregroundStyle(read ? .secondary : .primary).help(item.name)
+                let details = metadata(item, saved: saved, options: options)
+                if !details.isEmpty {
+                    Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let saved, model.stream?.chapter.id == saved.id {
                     Text(model.extensions.work ?? "Downloading…").font(.caption).foregroundStyle(.secondary)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Save chapter filters, sorting and display choices for each manga, or use them as defaults. See chapter numbers, upload dates and your place in a chapter. Android backups now bring over chapter numbers, dates and translation groups.
+- Download the next 1, 5, 10 or 25 unread chapters, all unread chapters or your bookmarks. Select all chapters, invert a selection or remove several bookmarks at once.
+
 - Library, Updates and History now show the same manga covers and share your grid, list and cover size choices. Downloaded manga keep their covers offline. Older downloads can recover missing covers from the extension helper.
 
 - Mihon loads the next chapter when you reach the last page. Keep turning pages or scroll down again at the bottom of a long strip to continue. Change when online chapters download in General settings.

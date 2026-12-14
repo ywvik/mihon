@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 // Mihon backup field numbers: https://github.com/mihonapp/mihon/tree/2cf5477dd/app/src/main/java/eu/kanade/tachiyomi/data/backup/models
 private struct BackupMessage {
     private var integers = [Int: [UInt64]]()
+    private var floats = [Int: Float]()
     private var bytes = [Int: [Data]]()
 
     init(_ data: Data) throws {
@@ -21,7 +22,11 @@ private struct BackupMessage {
                 guard size <= data.endIndex - cursor else { throw CocoaError(.fileReadCorruptFile) }
                 bytes[key, default: []].append(data[cursor..<(cursor + Int(size))])
                 cursor += Int(size)
-            case 5: cursor += 4
+            case 5:
+                guard data.endIndex - cursor >= 4 else { throw CocoaError(.fileReadCorruptFile) }
+                let bits = data[cursor..<(cursor + 4)].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+                floats[key] = Float(bitPattern: UInt32(littleEndian: bits))
+                cursor += 4
             default: throw CocoaError(.fileReadCorruptFile)
             }
             guard cursor <= data.endIndex else { throw CocoaError(.fileReadCorruptFile) }
@@ -39,6 +44,18 @@ private struct BackupMessage {
             if byte < 128 { return value }
         }
         throw CocoaError(.fileReadCorruptFile)
+    }
+
+    var chapterNumber: Double? {
+        if let value = text(15).flatMap(Double.init), value.isFinite, value >= 0 { return value }
+        guard let legacy = floats[9], legacy.isFinite, legacy >= 0 else { return nil }
+        return Double(String(legacy))
+    }
+
+    var translationGroup: String? {
+        let groups = entries(16).compactMap { String(data: $0, encoding: .utf8) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return groups.isEmpty ? text(3) : groups.joined(separator: ", ")
     }
 
     func number(_ key: Int) -> UInt64? { integers[key]?.first }
@@ -103,7 +120,9 @@ struct AndroidBackup {
                 let chapter = try BackupMessage(chapterData)
                 guard let url = chapter.text(1), let name = chapter.text(2) else { continue }
                 let item = OnlineChapter(id: -chapters.count - 1, index: chapters.count, name: name,
-                                         pageCount: 0, scanlator: chapter.text(3), url: url)
+                                         pageCount: 0, scanlator: chapter.translationGroup, url: url,
+                                         chapterNumber: chapter.chapterNumber,
+                                         uploadDate: chapter.number(8).flatMap { Int64(exactly: $0) })
                 let origin = manga.origin(for: item)
                 if chapter.number(4) == 1 { completed.insert(origin) }
                 if chapter.number(5) == 1 { bookmarks.insert(origin) }

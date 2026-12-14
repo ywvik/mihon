@@ -114,6 +114,17 @@ The helper listens on this Mac only, requires per-launch authentication and stop
    download button to save it for later.
 4. Reopen downloaded chapters from Library even without the helper or a network connection.
 
+Use the filter button beside chapter search to change **Filter**, **Sort** and **Display**.
+Choices are saved for this manga. **Use as Default** applies them to other manga without
+custom settings, except for the translation group. **Reset to Default** clears this manga’s
+custom settings. Press ⌘R to refresh older followed titles for new chapter numbers and dates.
+
+Use the download menu next to the filter button to save the next 1, 5, 10 or 25 unread
+chapters, or choose unread, bookmarked or all chapters. Downloads respect your filters
+and selection and follow the source’s reading order regardless of the displayed sort.
+Saved and queued chapters are skipped. Use **Actions** to select all, invert your selection,
+change read marks or add and remove bookmarks.
+
 Under **Settings → Extensions**, select the Safe, Mixed and 18+ labels you want to browse.
 New installations show Safe by default. Installed packages stay listed for maintenance even
 when their sources are hidden. These labels come from extension authors and can be incomplete.

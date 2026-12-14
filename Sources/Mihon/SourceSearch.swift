@@ -59,6 +59,10 @@ extension Library {
         }
         mark(completed, read: true)
         starredChapters = stars
+        if entry.id != manga.seriesKey, let options = chapterOptions?[entry.id],
+           chapterOptions?[manga.seriesKey] == nil {
+            setOptions(options.shared, for: manga.seriesKey)
+        }
         subscriptions?.removeValue(forKey: entry.id)
         follow(FollowedSeries(manga: manga, source: source, chapters: chapters, notes: entry.notes,
                               categories: entry.categories, autoDownload: entry.autoDownload))

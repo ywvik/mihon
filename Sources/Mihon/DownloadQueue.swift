@@ -7,6 +7,10 @@ struct DownloadJob: Codable, Identifiable {
     var id: URL { manga.origin(for: chapter) }
 }
 
+enum ChapterDownload {
+    case unread(Int?), bookmarked, all
+}
+
 extension LibraryModel {
     func downloadAhead(after item: Chapter) {
         let count = library.preferences.downloadAhead ?? 0
@@ -18,16 +22,48 @@ extension LibraryModel {
         enqueue(manga, chapters: unread)
     }
 
-    func enqueue(_ manga: OnlineManga, chapters: [OnlineChapter]) {
-        var jobs = library.queue ?? []
-        let paused = downloadTask == nil && jobs.contains { $0.failure == nil }
-        var existing = Set(jobs.map(\.id))
+    private var existingDownloads: Set<URL> {
+        var existing = Set((library.queue ?? []).map(\.id))
         for item in library.chapters where item.missingPages == nil {
             if let origin = item.origin, FileManager.default.fileExists(atPath: item.url.path) {
                 existing.insert(origin)
             }
         }
         if let origin = stream?.chapter.origin { existing.insert(origin) }
+        return existing
+    }
+
+    func downloadCandidates(_ manga: OnlineManga, chapters: [OnlineChapter],
+                            choice: ChapterDownload) -> [OnlineChapter] {
+        var excluded = existingDownloads
+        var completed = library.onlineRead ?? []
+        if case .unread = choice {
+            for item in library.chapters {
+                guard let origin = item.origin else { continue }
+                if item.completed { completed.insert(origin) } else { completed.remove(origin) }
+            }
+        }
+        var candidates = [OnlineChapter]()
+        for item in chapters.reversed() {
+            let origin = manga.origin(for: item)
+            guard excluded.insert(origin).inserted else { continue }
+            switch choice {
+            case .unread:
+                if completed.contains(origin) { continue }
+            case .bookmarked:
+                if library.starredChapters?.contains(origin) != true { continue }
+            case .all: break
+            }
+            candidates.append(item)
+            if case .unread(let limit) = choice, candidates.count == limit { break }
+        }
+        return candidates
+    }
+
+    func enqueue(_ manga: OnlineManga, chapters: [OnlineChapter]) {
+        var jobs = library.queue ?? []
+        let paused = downloadTask == nil && jobs.contains { $0.failure == nil }
+        var existing = existingDownloads
         for chapter in chapters {
             let job = DownloadJob(manga: manga, chapter: chapter)
             if existing.insert(job.id).inserted { jobs.append(job) }

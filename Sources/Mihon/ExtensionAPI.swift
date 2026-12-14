@@ -92,6 +92,8 @@ struct OnlineChapter: Identifiable, Codable {
     let pageCount: Int
     let scanlator: String?
     let url: String
+    var chapterNumber: Double?
+    var uploadDate: Int64?
 }
 
 struct MangaResults: Decodable {
