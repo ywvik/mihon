@@ -4,6 +4,33 @@ import XCTest
 
 final class ReadingTests: XCTestCase {
     @MainActor
+    func testHistoryKeepsLatestMatchingEntryAndClearsOnlyDates() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        var chapters = ["A/One", "A/Two", "B/Three"].map {
+            Chapter(url: home.url.appendingPathComponent($0), series: "Same title")
+        }
+        for index in chapters.indices {
+            chapters[index].record(page: 3, count: 10)
+            chapters[index].opened = Date(timeIntervalSince1970: Double(index))
+            chapters[index].bookmarks = [3]
+        }
+        model.library.chapters = chapters
+        model.shelf = .history
+        XCTAssertEqual(model.history.map(\.title), ["Three", "Two"])
+        model.query = "One"
+        XCTAssertEqual(model.history.map(\.title), ["One"])
+        model.query = ""
+        model.library.clearHistory(for: chapters[1])
+        XCTAssertEqual(model.history.map(\.title), ["Three", "One"])
+        model.library.clearHistory(for: chapters[1], entireSeries: true)
+        XCTAssertEqual(model.history.map(\.title), ["Three"])
+        model.library.clearHistory()
+        XCTAssertTrue(model.history.isEmpty)
+        XCTAssertTrue(model.library.chapters.allSatisfy { $0.page == 3 && $0.bookmarks == [3] })
+    }
+
+    @MainActor
     func testSidebarFollowsContentsAndRemembersHiddenShelves() throws {
         let temp = try ScratchFolder()
         let model = LibraryModel(home: temp.url)

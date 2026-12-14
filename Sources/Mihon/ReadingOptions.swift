@@ -59,7 +59,7 @@ struct StatisticsView: View {
         }.frame(width: 440, height: 505)
         .confirmationDialog("Clear your reading history?", isPresented: $clearing) {
             Button("Clear History", role: .destructive) {
-                for index in model.library.chapters.indices { model.library.chapters[index].opened = nil }
+                model.library.clearHistory()
             }
         } message: { Text("This clears History and Continue Reading. Saved progress and bookmarks stay in place.") }
     }

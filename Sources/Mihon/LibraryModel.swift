@@ -180,13 +180,12 @@ final class LibraryModel {
     }
 
     var recentSeries: [Chapter] {
-        var seen = Set<URL>()
+        var seen = Set<String>()
         let recent = library.chapters.filter { $0.opened != nil && !$0.completed }
             .sorted { ($0.opened ?? .distantPast) > ($1.opened ?? .distantPast) }
         var items = [Chapter]()
         for item in recent {
-            let key = item.series.isEmpty ? item.id : item.url.deletingLastPathComponent()
-            if seen.insert(key).inserted { items.append(item) }
+            if seen.insert(item.seriesIdentifier).inserted { items.append(item) }
             if items.count == 8 { break }
         }
         return items
@@ -316,12 +315,7 @@ final class LibraryModel {
         }.sorted(by: Self.compare)
     }
 
-    private var layoutKey: String? {
-        guard let current else { return nil }
-        if let key = current.onlineSeries { return key }
-        let location = current.series.isEmpty ? current.url : current.url.deletingLastPathComponent()
-        return location.absoluteString
-    }
+    private var layoutKey: String? { current?.seriesIdentifier }
 
     var usesSeriesLayout: Bool {
         get { layoutKey.flatMap { library.seriesLayouts?[$0] } != nil }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- History now groups the latest chapter per series by day. Clear a single chapter, a series or all history while keeping progress and bookmarks.
+
 - Read in five modes, including vertical page turns, a seamless long strip and a long strip with adjustable gaps. Right-to-left pairs are still the default.
 - Use the reader’s gear to change click zones, crop margins, split or rotate wide pages, move the page slider to the side and customize colors.
 - Use the arrow keys or Space to scroll through tall panels without skipping the bottom of a page.

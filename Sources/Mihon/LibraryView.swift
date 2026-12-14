@@ -11,7 +11,7 @@ struct LibraryView: View {
     var body: some View {
         let browsing = model.shelf == .extensions
         let stores = browsing && model.extensions.section == .stores && model.extensions.api != nil
-        let collectionShelf = !browsing && model.shelf != .browse && model.shelf != .more
+        let collectionShelf = !browsing && ![.browse, .more, .history].contains(model.shelf)
         return HStack(spacing: 0) {
             if !stores {
                 LibraryNavigation(model: model)
@@ -46,7 +46,7 @@ struct LibraryView: View {
                             }
                         } label: { Label("Collections", systemImage: "books.vertical") }.help("Collections")
                     }
-                    if model.selectedSeries == nil && ![.history, .bookmarks, .updates].contains(model.shelf) {
+                    if model.selectedSeries == nil && ![.bookmarks, .updates].contains(model.shelf) {
                         ToolbarItem {
                             Picker("View", selection: $listStyle) {
                                 Image(systemName: "square.grid.2x2").tag(false).help("Grid")
@@ -123,6 +123,7 @@ struct LibraryView: View {
         case .extensions: ExtensionsView(model: model, center: model.extensions)
         case .browse: BrowseView(model: model)
         case .more: MoreView(model: model)
+        case .history: HistoryView(model: model, actions: menu)
         case .library where model.library.chapters.isEmpty && model.library.following.isEmpty:
             WelcomeView(model: model)
         default: collection.searchable(text: $model.query, prompt: "Search manga")
@@ -157,7 +158,7 @@ struct LibraryView: View {
                         if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
                     }
                     if !follows.isEmpty { FollowingView(model: model, entries: follows) }
-                    if listStyle || model.selectedSeries != nil || [.history, .bookmarks, .updates].contains(model.shelf) {
+                    if listStyle || model.selectedSeries != nil || [.bookmarks, .updates].contains(model.shelf) {
                         LazyVStack(spacing: 0) {
                             ForEach(items) { item in
                                 row(item).contextMenu { menu(item) }
@@ -273,7 +274,6 @@ struct LibraryView: View {
                         Text(item.title).font(.headline)
                         Text([item.series, item.author, detail(item)].filter { !$0.isEmpty }.joined(separator: " · "))
                             .foregroundStyle(.secondary)
-                        if model.shelf == .history, let date = item.opened { Text(date.formatted()).font(.caption) }
                         if model.shelf == .updates { Text(item.added.formatted()).font(.caption) }
                     }
                     Spacer()
