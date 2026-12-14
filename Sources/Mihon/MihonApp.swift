@@ -7,34 +7,46 @@ struct MihonApp: App {
 
     var body: some Scene {
         Window("Mihon", id: "library") {
-            RootView(model: model)
-                .frame(minWidth: 760, minHeight: 510)
-                .onAppear {
-                    delegate.model = model
-                    NSApp.setActivationPolicy(.regular)
-                    NSApp.activate()
-                    model.refreshIfDue()
+            Group {
+                if model.privacy.locked { LockedLibrary(privacy: model.privacy) }
+                else { RootView(model: model) }
+            }
+            .frame(minWidth: 760, minHeight: 510)
+            .onAppear {
+                delegate.model = model
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate()
+                model.refreshIfDue()
+            }
+            .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
+                model.refreshIfDue()
+            }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
+                model.privacy.lock()
+            }
+            .onChange(of: model.privacy.locked) {
+                if model.privacy.locked { model.autoplay = false }
+            }
+            .onOpenURL { url in
+                guard !model.privacy.locked else { return }
+                if url.isFileURL { model.add([url]) }
+                else if let address = try? ExtensionStore.address(url.absoluteString) {
+                    model.close()
+                    model.shelf = .extensions
+                    model.extensions.section = .stores
+                    model.extensions.storeAddress = address
                 }
-                .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
-                    model.refreshIfDue()
-                }
-                .onOpenURL { url in
-                    if url.isFileURL { model.add([url]) }
-                    else if let address = try? ExtensionStore.address(url.absoluteString) {
-                        model.close()
-                        model.shelf = .extensions
-                        model.extensions.section = .stores
-                        model.extensions.storeAddress = address
-                    }
-                }
-                .preferredColorScheme(model.scheme)
+            }
+            .preferredColorScheme(model.scheme)
         }
         .defaultSize(width: 1160, height: 820)
-        .commands { ReaderCommands(model: model) }
+        .commands {
+            if !model.privacy.locked { ReaderCommands(model: model) }
+        }
 
         Settings {
-            SettingsView(model: model)
-                .preferredColorScheme(model.scheme)
+            if model.privacy.locked { LockedLibrary(privacy: model.privacy).frame(width: 460, height: 320) }
+            else { SettingsView(model: model).preferredColorScheme(model.scheme) }
         }
     }
 }
@@ -99,6 +111,9 @@ struct ReaderCommands: Commands {
                 .keyboardShortcut("r").disabled(!model.canCheck)
             Divider()
             Toggle("Incognito Reading", isOn: $model.incognito).keyboardShortcut("i", modifiers: [.command, .shift])
+            if model.privacy.enabled {
+                Button("Lock Mihon") { model.privacy.lock() }.keyboardShortcut("k", modifiers: [.shift, .command])
+            }
             Button("Downloads…") { model.showDownloads = true }
                 .keyboardShortcut("j").disabled(model.library.queue?.isEmpty != false)
             Button("Back Up Library…") { model.backup() }
@@ -238,6 +253,14 @@ struct SettingsView: View {
                         Text("1 chapter").tag(1)
                         Text("2 chapters").tag(2)
                         Text("5 chapters").tag(5)
+                    }
+                    Toggle("Lock Mihon at launch and when the display sleeps", isOn: Binding(
+                        get: { model.privacy.enabled }, set: { model.privacy.setEnabled($0) }
+                    ))
+                    if let message = model.privacy.message { Text(message).foregroundStyle(.orange) }
+                    if model.privacy.enabled {
+                        Text("Unlock with Touch ID or your Mac login password. Files and backups stay accessible in Finder.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Toggle("Back up the library daily", isOn: Binding(
                         get: { model.library.preferences.dailyBackups == true },

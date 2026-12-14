@@ -56,6 +56,7 @@ enum Ordering: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class LibraryModel {
     nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
+    let privacy = LibraryLock()
     let extensions: ExtensionCenter
     private let storage: URL
     let backups: URL

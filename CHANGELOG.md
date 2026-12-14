@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Optionally lock Mihon at launch, when the display sleeps, or with ⇧⌘K. Unlock with Touch ID or your Mac password.
+
 - Turn on daily backups in General settings to keep the last seven library snapshots on your Mac.
 
 - Remember layout, direction, first-page pairing and scaling for individual series with the pin button or ⇧⌘L.
