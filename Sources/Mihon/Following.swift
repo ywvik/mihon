@@ -46,7 +46,7 @@ extension Library {
 
 extension LibraryModel {
     var matchingSeries: [FollowedSeries] {
-        guard selectedSeries == nil else { return [] }
+        guard selectedSeries == nil, !downloadedOnly || shelf == .updates else { return [] }
         return library.following.filter { item in
             switch shelf {
             case .library: break

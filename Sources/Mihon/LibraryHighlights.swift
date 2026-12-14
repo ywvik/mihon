@@ -14,7 +14,7 @@ struct WelcomeView: View {
                 action("Add Manga", "Open a comic, PDF or folder", "folder.fill", .blue, "⌘O") { model.choose() }
                 Divider().padding(.leading, 62)
                 action("Extensions", "Find sources and manage repositories", "puzzlepiece.extension.fill", .indigo, "⇧⌘E") {
-                    model.shelf = .extensions
+                    model.openExtensions()
                 }
                 Divider().padding(.leading, 62)
                 action("Open a Catalog", "Browse OPDS or download a book", "globe", .teal, "") { model.shelf = .browse }

@@ -14,9 +14,32 @@ final class ExtensionCenter {
     private var task: Task<Void, Never>?
     var error: String?
     var storeAddress = ""
+    var addingStore = false
+
+    func manageStores(address: String = "") {
+        section = .stores
+        storeAddress = address
+        addingStore = !address.isEmpty
+        status = nil
+    }
+
+    func refreshStores() {
+        guard let api else { return }
+        run("Refreshing extension stores…") {
+            try await self.reload(api, refresh: true)
+            self.status = "\(self.packages.count) extensions · \(self.packages.filter(\.hasUpdate).count) updates"
+        }
+    }
+
+    func duplicateStore(_ address: String) -> Bool {
+        guard let index = try? ExtensionStore.address(address) else { return false }
+        return stores.contains { $0.indexUrl == index }
+    }
+
     var section = Section.sources {
         didSet {
             if section != .extensions { selectedStore = nil }
+            if section != .stores { addingStore = false }
         }
     }
     private(set) var selectedStore: ExtensionStore?
@@ -45,24 +68,9 @@ final class ExtensionCenter {
     var busy: Bool { work != nil }
 
     enum Section: String {
-        case sources = "Sources", extensions = "Extensions", stores = "Repositories"
+        case sources = "Sources", extensions = "Extensions", stores = "Extension stores", migrate = "Migrate"
 
-        static func available(hasSources: Bool, hasPackages: Bool) -> [Section] {
-            var items = [Section]()
-            if hasSources { items.append(.sources) }
-            if hasPackages { items.append(.extensions) }
-            items.append(.stores)
-            return items
-        }
-    }
-
-    var sections: [Section] {
-        Section.available(hasSources: !sources.isEmpty, hasPackages: !packages.isEmpty)
-    }
-
-    var visibleSection: Section {
-        get { sections.contains(section) ? section : sections[0] }
-        set { section = newValue }
+        static let tabs: [Section] = [.sources, .extensions, .migrate]
     }
 
     init(home: URL) {
@@ -83,7 +91,6 @@ final class ExtensionCenter {
         if let api, runtime.running { return api }
         let connection = try await runtime.start()
         try await reload(connection)
-        api = connection
         return connection
     }
 
@@ -113,6 +120,7 @@ final class ExtensionCenter {
     func reload(_ client: ExtensionAPI, refresh: Bool = false) async throws {
         let inventory = try await client.inventory(refresh: refresh)
         try Task.checkCancellation()
+        api = client
         stores = inventory.extensionStores.nodes
         if let selectedStore, !stores.contains(where: { $0.id == selectedStore.id }) {
             self.selectedStore = nil
@@ -132,10 +140,11 @@ final class ExtensionCenter {
         guard let api else { return }
         run(add ? "Loading repository…" : "Removing repository…") {
             let url = try ExtensionStore.address(address)
+            if add && self.duplicateStore(url) { throw ReadingError("This extension store is already listed.") }
             try await api.changeStore(url, add: add)
             try await self.reload(api, refresh: true)
             self.storeAddress = ""
-            if add && !self.packages.isEmpty { self.showExtensions() }
+            self.addingStore = false
             let count = self.stores.count
             let repositories = count == 1 ? "1 repository" : "\(count) repositories"
             self.status = "\(self.packages.count) extensions · \(repositories)"
@@ -180,10 +189,11 @@ final class ExtensionCenter {
         preferences = nil
     }
 
-    func browse(_ selected: MangaSource) {
+    func browse(_ selected: MangaSource, latest: Bool = false) {
         backToSources()
         section = .sources
         source = selected
+        self.latest = latest && selected.supportsLatest
         fetch()
     }
 

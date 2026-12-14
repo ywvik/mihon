@@ -33,8 +33,7 @@ struct MihonApp: App {
                 else if let address = try? ExtensionStore.address(url.absoluteString) {
                     model.close()
                     model.shelf = .extensions
-                    model.extensions.section = .stores
-                    model.extensions.storeAddress = address
+                    model.extensions.manageStores(address: address)
                 }
             }
             .preferredColorScheme(model.scheme)
@@ -96,7 +95,7 @@ struct ReaderCommands: Commands {
     @Bindable var model: LibraryModel
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Extensions…") { model.close(); model.shelf = .extensions }.keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Extensions…") { model.close(); model.openExtensions() }.keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Add Manga…") { model.choose() }.keyboardShortcut("o")
             Button("Back to Library") {
                 model.close()
@@ -313,10 +312,10 @@ private struct ExtensionSettings: View {
         Form {
             Section("Sources") {
                 Toggle("Hide mature sources", isOn: $hideMature)
-                Button("Manage Repositories…") {
+                Button("Extension Stores…") {
                     model.close()
                     model.shelf = .extensions
-                    model.extensions.section = .stores
+                    model.extensions.manageStores()
                     dismiss()
                 }
             }

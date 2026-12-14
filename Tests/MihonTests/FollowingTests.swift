@@ -33,6 +33,25 @@ final class FollowingTests: XCTestCase {
     }
 
     @MainActor
+    func testDownloadedOnlyHidesOnlineEntriesWithoutHidingUpdates() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        var series = FollowedSeries(manga: manga, source: "Sample", chapters: [chapter(1)])
+        series.pending = ["/1"]
+        model.library.follow(series)
+        let local = Chapter(url: home.url.appendingPathComponent("one"))
+        model.library.chapters = [local]
+        model.downloadedOnly = true
+        XCTAssertTrue(model.matchingSeries.isEmpty)
+        XCTAssertEqual(model.filtered.map(\.id), [local.id])
+        model.shelf = .updates
+        XCTAssertEqual(model.matchingSeries.first?.id, series.id)
+        model.shelf = .library
+        model.downloadedOnly = false
+        XCTAssertEqual(model.matchingSeries.first?.id, series.id)
+    }
+
+    @MainActor
     func testAutomaticDownloadsRespectPausedQueueAndIncognito() throws {
         let home = try ScratchFolder()
         let model = LibraryModel(home: home.url)

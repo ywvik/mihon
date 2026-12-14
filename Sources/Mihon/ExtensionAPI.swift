@@ -1,12 +1,23 @@
 import Foundation
 
+private func externalLink(_ value: String?) -> URL? {
+    guard let value, let url = URL(string: value), url.scheme == "https",
+          let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+    return url
+}
+
 struct ExtensionStore: Decodable, Identifiable {
     static let keiyoushiIndex = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
 
     let name: String
     let indexUrl: String
     let signingKey: String
+    let contactWebsite: String?
+    let contactDiscord: String?
+
     var id: String { indexUrl }
+    var website: URL? { externalLink(contactWebsite) }
+    var discord: URL? { externalLink(contactDiscord) }
 
     static func address(_ input: String) throws -> String {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -15,8 +26,7 @@ struct ExtensionStore: Decodable, Identifiable {
            (link.scheme == "mihon" && link.host == "extension-store") {
             text = link.queryItems?.first { $0.name == "url" }?.value ?? ""
         }
-        guard let url = URL(string: text), url.scheme == "https", url.host != nil,
-              url.user == nil, url.password == nil else {
+        guard let url = externalLink(text) else {
             throw ReadingError("Paste the HTTPS index URL from an extension repository you trust.")
         }
         return url.absoluteString
@@ -55,11 +65,7 @@ struct MangaSource: Identifiable, Decodable {
     let package: Package
     let homeUrl: String?
 
-    var website: URL? {
-        guard let homeUrl, let url = URL(string: homeUrl), url.scheme == "https",
-              url.host != nil, url.user == nil, url.password == nil else { return nil }
-        return url
-    }
+    var website: URL? { externalLink(homeUrl) }
 
     func browseFailure(_ problem: Error) -> String {
         let message = problem.localizedDescription
@@ -149,7 +155,7 @@ struct ExtensionAPI {
     func inventory(refresh: Bool = false) async throws -> ExtensionInventory {
         if refresh { _ = try await graph("mutation { fetchExtensions(input:{}) { extensionStores { name } } }") }
         let data = try await graph("""
-            { extensionStores { nodes { name indexUrl signingKey } }
+            { extensionStores { nodes { name indexUrl signingKey contactWebsite contactDiscord } }
               sources { nodes { id name lang supportsLatest isConfigurable contentWarning homeUrl package: extension { pkgName } } }
               extensions { nodes { name pkgName versionName lang contentWarning storeIndexUrl apkUrl jarUrl isInstalled hasUpdate isObsolete } } }
             """)

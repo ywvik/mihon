@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import XCTest
 @testable import Mihon
 
@@ -32,12 +32,63 @@ final class ExtensionTests: XCTestCase {
         } catch { XCTAssertTrue(error.localizedDescription.contains("No exact match")) }
     }
 
-    func testOnlyPopulatedExtensionTabsAppear() {
-        typealias Tab = ExtensionCenter.Section
-        XCTAssertEqual(Tab.available(hasSources: false, hasPackages: false), [.stores])
-        XCTAssertEqual(Tab.available(hasSources: true, hasPackages: false), [.sources, .stores])
-        XCTAssertEqual(Tab.available(hasSources: false, hasPackages: true), [.extensions, .stores])
-        XCTAssertEqual(Tab.available(hasSources: true, hasPackages: true), [.sources, .extensions, .stores])
+    func testBrowseTabsKeepStoresInTheExtensionsMenu() {
+        XCTAssertEqual(ExtensionCenter.Section.tabs, [.sources, .extensions, .migrate])
+    }
+
+    @MainActor
+    func testStoreCardsRenderAfterReturningFromBrowse() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureInventory.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let folder = try ScratchFolder()
+        defer { withExtendedLifetime(folder) {} }
+        _ = NSApplication.shared
+        let model = LibraryModel(home: folder.url)
+        let center = model.extensions
+        try await center.reload(api)
+        model.openExtensions()
+        let host = NSHostingView(rootView: RootView(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 912, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        // AppKit routes mouse events only to ordered windows.
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        func click(_ x: CGFloat, _ y: CGFloat) async throws {
+            host.layoutSubtreeIfNeeded()
+            let location = NSPoint(x: x, y: host.bounds.height - y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                ))
+                NSApp.sendEvent(event)
+                await Task.yield()
+            }
+        }
+
+        center.manageStores()
+        try await click(430, 119)
+        XCTAssertEqual(center.selectedStore?.name, "First")
+        try await click(120, 122)
+        XCTAssertEqual(center.section, .stores)
+        window.setContentSize(NSSize(width: 760, height: 510))
+        try await click(85, 170)
+        XCTAssertEqual(center.selectedStore?.name, "Second")
+        try await click(223, 78)
+        XCTAssertEqual(center.section, .sources)
+        try await click(653, 78)
+        XCTAssertEqual(center.section, .migrate)
+        try await click(425, 78)
+        XCTAssertEqual(center.section, .extensions)
+        XCTAssertNil(center.selectedStore)
     }
 
     @MainActor
@@ -50,13 +101,23 @@ final class ExtensionTests: XCTestCase {
         try await center.reload(api)
         let first = try XCTUnwrap(center.stores.first)
         center.showExtensions(from: first)
-        XCTAssertEqual(center.visibleSection, .extensions)
+        XCTAssertEqual(center.section, .extensions)
         XCTAssertEqual(center.catalog.map(\.id), ["example.first"])
         center.showExtensions()
         XCTAssertEqual(center.catalog.count, 2)
         center.showExtensions(from: first)
-        center.section = .stores
+        center.manageStores(address: "mihon://extension-store?url=https%3A%2F%2Fexample.org%2Fone")
         XCTAssertNil(center.selectedStore)
+        XCTAssertTrue(center.addingStore)
+        XCTAssertTrue(center.duplicateStore(center.storeAddress))
+        XCTAssertFalse(center.duplicateStore("https://example.org/three"))
+        XCTAssertEqual(first.website?.absoluteString, "https://example.org")
+        XCTAssertEqual(first.discord?.absoluteString, "https://discord.gg/example")
+        let second = try XCTUnwrap(center.stores.last)
+        XCTAssertNil(second.website)
+        XCTAssertNil(second.discord)
+        center.showExtensions()
+        XCTAssertFalse(center.addingStore)
     }
 
     @MainActor
@@ -196,8 +257,10 @@ private final class FixtureInventory: URLProtocol {
         let body = """
         {"data":{
           "extensionStores":{"nodes":[
-            {"name":"First","indexUrl":"https://example.org/one","signingKey":"abc"},
-            {"name":"Second","indexUrl":"https://example.org/two","signingKey":"def"}
+            {"name":"First","indexUrl":"https://example.org/one","signingKey":"abc",
+             "contactWebsite":"https://example.org","contactDiscord":"https://discord.gg/example"},
+            {"name":"Second","indexUrl":"https://example.org/two","signingKey":"def",
+             "contactWebsite":"file:///private","contactDiscord":"https://user@example.org"}
           ]},
           "extensions":{"nodes":[
             {"name":"Example","pkgName":"example.first","versionName":"1","lang":"en","contentWarning":"SAFE",

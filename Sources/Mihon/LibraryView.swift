@@ -5,75 +5,23 @@ struct LibraryView: View {
     @State private var categoryItem: Chapter?
     @State private var newCategory = ""
     @State private var removing: Chapter?
-    @State private var columns = NavigationSplitViewVisibility.all
     @AppStorage("coverSize") private var coverSize = 166.0
     @AppStorage("listStyle") private var listStyle = false
 
     var body: some View {
-        let collections = [Shelf.library] + Shelf.collections.filter(model.inSidebar)
-        let discovery = [Shelf.extensions, .browse, .updates].filter(model.inSidebar)
-        let categories = model.categories
-        return NavigationSplitView(columnVisibility: $columns) {
-            VStack(spacing: 0) {
-                List(selection: $model.shelf) {
-                    Section("Collection") {
-                        ForEach(collections, id: \.self) { shelf in
-                            Label(shelf.title, systemImage: shelf.icon).tag(shelf)
-                                .badge(model.badge(for: shelf))
-                        }
-                    }
-                    Section("Discover") {
-                        ForEach(discovery, id: \.self) { shelf in
-                            Label(shelf.title, systemImage: shelf.icon).tag(shelf)
-                                .badge(model.badge(for: shelf))
-                        }
-                    }
-                    if !categories.isEmpty {
-                        Section("Categories") {
-                            ForEach(categories, id: \.self) { name in
-                                Label(name, systemImage: "folder").tag(Shelf.category(name))
-                            }
-                        }
-                    }
-                }
-                .listStyle(.sidebar)
-                // Rebuild when shelves appear together to avoid reentering AppKit's table delegate.
-                .id(collections + discovery)
+        let browsing = model.shelf == .extensions
+        let stores = browsing && model.extensions.section == .stores && model.extensions.api != nil
+        let collectionShelf = !browsing && model.shelf != .browse && model.shelf != .more
+        return HStack(spacing: 0) {
+            if !stores {
+                LibraryNavigation(model: model)
                 Divider()
-                HStack {
-                    Menu {
-                        SettingsLink { Text("Settings…") }
-                        Button("Reading Statistics…") { model.showStatistics = true }
-                        Toggle("Incognito Reading", isOn: $model.incognito)
-                        Button("Open a Catalog…") { model.shelf = .browse }
-                        Button("Manage Repositories…") {
-                            model.extensions.section = .stores
-                            model.shelf = .extensions
-                        }
-                        Section("Show in Sidebar When Available") {
-                            ForEach(Shelf.collections + [.browse, .updates], id: \.self) { shelf in
-                                Toggle(shelf.title, isOn: Binding(
-                                    get: { model.library.preferences.hiddenShelves?.contains(shelf) != true },
-                                    set: { model.setSidebar(shelf, enabled: $0) }
-                                ))
-                            }
-                        }
-                    } label: { Label("Settings", systemImage: "gearshape") }
-                        .menuStyle(.borderlessButton).fixedSize()
-                    Spacer()
-                    Button { model.showHelp = true } label: { Image(systemName: "keyboard") }
-                        .help("Keyboard shortcuts (⌘/)")
-                }.buttonStyle(.plain).foregroundStyle(.secondary).padding(16)
             }
-            .navigationSplitViewColumnWidth(min: 172, ideal: 215, max: 300)
-        } detail: {
-            Group {
-                if model.shelf == .extensions { ExtensionsView(model: model, center: model.extensions) }
-                else if model.shelf == .browse { BrowseView(model: model) }
-                else if model.shelf == .library && model.library.chapters.isEmpty && model.library.following.isEmpty { WelcomeView(model: model) }
-                else { collection.searchable(text: $model.query, prompt: "Search manga") }
+            NavigationStack {
+                detail
             }
-            .navigationTitle(model.selectedSeries?.lastPathComponent ?? model.shelf.title)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(browsing ? "Mihon" : model.selectedSeries?.lastPathComponent ?? model.shelf.title)
             .toolbar {
                 if model.selectedSeries != nil {
                     ToolbarItem(placement: .navigation) {
@@ -83,7 +31,21 @@ struct LibraryView: View {
                         }.keyboardShortcut("[")
                     }
                 }
-                if model.shelf != .browse && model.shelf != .extensions && (!model.library.chapters.isEmpty || !model.library.following.isEmpty) {
+                if collectionShelf && (!model.library.chapters.isEmpty || !model.library.following.isEmpty) {
+                    ToolbarItem {
+                        Menu {
+                            ForEach(([Shelf.library] + Shelf.collections + [.browse]).filter(model.inSidebar), id: \.self) { shelf in
+                                Button(shelf.title) { model.shelf = shelf }
+                            }
+                            if !model.categories.isEmpty {
+                                Section("Categories") {
+                                    ForEach(model.categories, id: \.self) { name in
+                                        Button(name) { model.shelf = .category(name) }
+                                    }
+                                }
+                            }
+                        } label: { Label("Collections", systemImage: "books.vertical") }.help("Collections")
+                    }
                     if model.selectedSeries == nil && ![.history, .bookmarks, .updates].contains(model.shelf) {
                         ToolbarItem {
                             Picker("View", selection: $listStyle) {
@@ -110,14 +72,16 @@ struct LibraryView: View {
                     }
                 }
                 ToolbarItem {
-                    if let jobs = model.library.queue, !jobs.isEmpty {
+                    if !browsing, let jobs = model.library.queue, !jobs.isEmpty {
                         Button { model.showDownloads = true } label: {
                             Label("Downloads (\(jobs.count))", systemImage: "arrow.down.circle")
                         }.help(model.downloadProgress.isEmpty ? "Downloads" : model.downloadProgress)
                     }
                 }
-                ToolbarItem {
-                    Button { model.choose() } label: { Label("Add Manga", systemImage: "plus") }.help("Add manga (⌘O)")
+                if collectionShelf {
+                    ToolbarItem {
+                        Button { model.choose() } label: { Label("Add Manga", systemImage: "plus") }.help("Add manga (⌘O)")
+                    }
                 }
             }
         }
@@ -154,6 +118,17 @@ struct LibraryView: View {
         }
     }
 
+    @ViewBuilder private var detail: some View {
+        switch model.shelf {
+        case .extensions: ExtensionsView(model: model, center: model.extensions)
+        case .browse: BrowseView(model: model)
+        case .more: MoreView(model: model)
+        case .library where model.library.chapters.isEmpty && model.library.following.isEmpty:
+            WelcomeView(model: model)
+        default: collection.searchable(text: $model.query, prompt: "Search manga")
+        }
+    }
+
     @ViewBuilder private var collection: some View {
         let items = model.filtered.filter { item in
             guard let folder = model.selectedSeries else { return true }
@@ -165,6 +140,10 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label("No matching manga", systemImage: "magnifyingglass")
                 } actions: { Button("Clear Search") { model.query = "" } }
+            } else if model.downloadedOnly && !model.library.following.isEmpty {
+                ContentUnavailableView {
+                    Label("No local chapters here", systemImage: "arrow.down.circle")
+                } actions: { Button("Show All Manga") { model.downloadedOnly = false } }
             } else if model.shelf == .library && model.library.preferences.hideRead {
                 ContentUnavailableView {
                     Label("All chapters completed", systemImage: "checkmark.circle")

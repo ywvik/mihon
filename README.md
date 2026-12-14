@@ -58,8 +58,9 @@ or pinch to zoom. The reader menu includes scaling and background options.
 
 ## Library and downloads
 
-Collections appear in the sidebar when they have content. Use the **Settings** menu at the bottom
-of the sidebar to choose which ones appear, open a catalog or manage repositories.
+Use the **Collections** menu in the Library toolbar to switch between populated collections.
+Choose **More → Show collections** to pick which ones appear. **More** also has shortcuts
+to the download queue, statistics, catalogs and extension stores.
 
 Right-click a cover to assign categories or mark it read. Set a folder check interval in
 Settings to discover new chapters while the app is running. **Catalogs** accepts HTTPS links
@@ -82,11 +83,12 @@ the 330 MB [Suwayomi Server v2.4.2373](https://github.com/Suwayomi/Suwayomi-Serv
 download and extracts its helper and private Java runtime. The native reader works independently.
 The helper listens on this Mac only, requires per-launch authentication and stops on normal quit.
 
-1. Choose **Repositories** and click **Add Keiyoushi**, or paste a trusted HTTPS store index and click **Add**.
-   Click a saved repository to browse just its extensions. **All Extensions** clears that filter.
-   Mihon and Tachiyomi store links also open the repository field for review.
-2. Select **Extensions**, filter by language or name and confirm **Install**. Use the refresh
-   button to check for updates. The menu also accepts compatible local APK and JAR files.
+1. In **Browse → Extensions**, open **⋮ → Extension stores**. Click **+ Add**, choose **Use Keiyoushi**
+   or paste a trusted HTTPS store index, then click **Add**. Mihon and Tachiyomi store links
+   open the same dialog for review.
+2. Click a store card to browse its extensions. **All Extensions** clears the store filter.
+   Search by name or choose **⋮ → Filter** for languages. Click the download arrow and confirm
+   **Install**. The menu also lets you refresh the list or install compatible local APK and JAR files.
 3. After installation, select a source in **Sources** or choose **Open** on the installed extension.
    For multilingual extensions, choose the language from the **Open** menu. Open a title and choose **Read**
    to save a chapter and open it, or use the download button to save it for later.

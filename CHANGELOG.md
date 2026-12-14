@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed a blank Extension stores screen. Open Browse → Extensions → ⋮ → Extension stores, then click a store to see its extensions.
+- Find Sources, Extensions and Migrate together under Browse, with the download queue, statistics and settings under More.
+
 - Optionally lock Mihon at launch, when the display sleeps, or with ⇧⌘K. Unlock with Touch ID or your Mac password.
 
 - Turn on daily backups in General settings to keep the last seven library snapshots on your Mac.

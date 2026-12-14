@@ -3,7 +3,7 @@ import Observation
 import UniformTypeIdentifiers
 
 enum Shelf: Hashable, Codable {
-    case library, current, favorites, history, bookmarks, updates, browse, extensions, category(String)
+    case library, current, favorites, history, bookmarks, updates, browse, extensions, more, category(String)
 
     static let collections: [Shelf] = [.current, .favorites, .bookmarks, .history]
 
@@ -15,7 +15,7 @@ enum Shelf: Hashable, Codable {
         case .bookmarks: !item.bookmarks.isEmpty
         case .category(let name): item.categories.contains(name)
         case .library, .updates: true
-        case .browse, .extensions: false
+        case .browse, .extensions, .more: false
         }
     }
 
@@ -28,7 +28,8 @@ enum Shelf: Hashable, Codable {
         case .bookmarks: "Bookmarks"
         case .updates: "Updates"
         case .browse: "Catalogs"
-        case .extensions: "Extensions"
+        case .extensions: "Browse"
+        case .more: "More"
         case .category(let name): name
         }
     }
@@ -42,7 +43,8 @@ enum Shelf: Hashable, Codable {
         case .bookmarks: "bookmark"
         case .updates: "sparkles"
         case .browse: "globe"
-        case .extensions: "puzzlepiece.extension"
+        case .extensions: "safari"
+        case .more: "ellipsis"
         case .category: "folder"
         }
     }
@@ -88,6 +90,7 @@ final class LibraryModel {
     }
     private var privatePage: Int?
     var showStatistics = false
+    var downloadedOnly = false
     var autoplay = false
     var showChapters = false
     var showHelp = false
@@ -124,10 +127,15 @@ final class LibraryModel {
         Set(library.chapters.flatMap(\.categories) + library.following.flatMap(\.categories)).sorted()
     }
 
+    func openExtensions() {
+        extensions.showExtensions()
+        shelf = .extensions
+    }
+
     func inSidebar(_ destination: Shelf) -> Bool {
         if library.preferences.hiddenShelves?.contains(destination) == true { return false }
         switch destination {
-        case .library, .extensions: return true
+        case .library, .extensions, .more: return true
         case .browse: return !library.catalogs.isEmpty
         case .updates: return !library.chapters.isEmpty || library.updateCount > 0
         default: return library.chapters.contains(where: destination.contains)
@@ -146,7 +154,7 @@ final class LibraryModel {
     }
 
     var selectionHasContent: Bool {
-        if shelf == .browse || shelf == .extensions { return true }
+        if shelf == .browse || shelf == .extensions || shelf == .more { return true }
         if shelf == .library && selectedSeries == nil { return true }
         if shelf == .updates && library.updateCount > 0 { return true }
         if case .category(let name) = shelf, categories.contains(name) { return true }
