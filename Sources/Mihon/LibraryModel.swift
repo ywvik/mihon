@@ -301,13 +301,49 @@ final class LibraryModel {
         }.sorted(by: Self.compare)
     }
 
+    private var layoutKey: String? {
+        guard let current else { return nil }
+        if let key = current.onlineSeries { return key }
+        let location = current.series.isEmpty ? current.url : current.url.deletingLastPathComponent()
+        return location.absoluteString
+    }
+
+    var usesSeriesLayout: Bool {
+        get { layoutKey.flatMap { library.seriesLayouts?[$0] } != nil }
+        set {
+            guard let layoutKey else { return }
+            if newValue {
+                if library.seriesLayouts == nil { library.seriesLayouts = [:] }
+                let defaults = SeriesLayout(library.preferences)
+                library.seriesLayouts?[layoutKey] = defaults
+            } else { library.seriesLayouts?.removeValue(forKey: layoutKey) }
+        }
+    }
+
+    var readerLayout: SeriesLayout {
+        get {
+            if let layoutKey, let custom = library.seriesLayouts?[layoutKey] { return custom }
+            return SeriesLayout(library.preferences)
+        }
+        set {
+            if let layoutKey, usesSeriesLayout {
+                library.seriesLayouts?[layoutKey] = newValue
+            } else {
+                library.preferences.layout = newValue.layout
+                library.preferences.rtl = newValue.rtl
+                library.preferences.soloCover = newValue.soloCover
+                library.preferences.scale = newValue.scale
+            }
+        }
+    }
+
     var spreads: Spreads {
         guard let document else { return Spreads(wide: [], double: false, soloCover: false) }
-        if library.preferences.layout != .double { return document.single }
-        return library.preferences.soloCover ? document.coverFirst : document.pairs
+        if readerLayout.layout != .double { return document.single }
+        return readerLayout.soloCover ? document.coverFirst : document.pairs
     }
     var page: Int { current?.page ?? 0 }
-    var visible: [Int] { spreads.displayed(at: page, rtl: library.preferences.rtl) }
+    var visible: [Int] { spreads.displayed(at: page, rtl: readerLayout.rtl) }
 
     func open(_ id: URL, at position: Int? = nil, image: URL? = nil) {
         guard let item = library.chapters.first(where: { $0.id == id }) else { return }
@@ -373,7 +409,7 @@ final class LibraryModel {
     }
 
     func arrow(right: Bool, skipChapter: Bool) {
-        let delta = right == library.preferences.rtl ? -1 : 1
+        let delta = right == readerLayout.rtl ? -1 : 1
         if skipChapter { chapter(delta) } else { turn(delta) }
     }
 

@@ -41,6 +41,20 @@ struct Preferences: Codable {
     var gap = 0
 }
 
+struct SeriesLayout: Codable {
+    var layout: Layout
+    var rtl: Bool
+    var soloCover: Bool
+    var scale: Scale
+
+    init(_ preferences: Preferences) {
+        layout = preferences.layout
+        rtl = preferences.rtl
+        soloCover = preferences.soloCover
+        scale = preferences.scale
+    }
+}
+
 struct Spreads {
     let groups: [[Int]]
     private let groupForPage: [Int]
@@ -120,6 +134,7 @@ struct Library: Codable {
     var catalogs = [URL]()
     var preferences = Preferences()
     var lastCheck: Date?
+    var seriesLayouts: [String: SeriesLayout]?
     var subscriptions: [String: FollowedSeries]?
     var importedPages: [URL: Int]?
     var onlineRead: Set<URL>?

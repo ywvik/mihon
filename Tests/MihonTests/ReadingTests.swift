@@ -242,6 +242,34 @@ final class ReadingTests: XCTestCase {
     }
 
     @MainActor
+    func testSeriesLayoutsFollowChaptersAndRestoreDefaults() throws {
+        let temp = try ScratchFolder()
+        let model = LibraryModel(home: temp.url)
+        let first = Chapter(url: temp.url.appendingPathComponent("book/1.cbz"), series: "Book")
+        let next = Chapter(url: temp.url.appendingPathComponent("book/2.cbz"), series: "Book")
+        let other = Chapter(url: temp.url.appendingPathComponent("different/1.cbz"), series: "Book")
+        model.library.add([first, next, other])
+        model.active = first.id
+        model.usesSeriesLayout = true
+        model.readerLayout.layout = .strip
+        model.readerLayout.rtl = false
+        model.readerLayout.scale = .width
+        model.active = other.id
+        XCTAssertEqual(model.readerLayout.layout, .double)
+        XCTAssertTrue(model.readerLayout.rtl)
+        model.save()
+        let restored = LibraryModel(home: temp.url)
+        restored.active = next.id
+        XCTAssertEqual(restored.readerLayout.layout, .strip)
+        XCTAssertEqual(restored.readerLayout.scale, .width)
+        XCTAssertFalse(restored.readerLayout.rtl)
+        restored.usesSeriesLayout = false
+        XCTAssertEqual(restored.readerLayout.layout, .double)
+        restored.readerLayout.soloCover = true
+        XCTAssertTrue(restored.library.preferences.soloCover)
+    }
+
+    @MainActor
     func testIncognitoDoesNotRecordProgressOrTime() async throws {
         let temp = try ScratchFolder()
         let series = temp.url.appendingPathComponent("Series", isDirectory: true)

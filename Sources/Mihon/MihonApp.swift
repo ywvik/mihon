@@ -117,11 +117,11 @@ struct ReaderCommands: Commands {
                 Button("Show Chapters") { model.showChapters.toggle() }.keyboardShortcut("i")
                 Divider()
                 ForEach(Array(Layout.allCases.enumerated()), id: \.offset) { index, layout in
-                    Button(layout.rawValue) { model.library.preferences.layout = layout }
+                    Button(layout.rawValue) { model.readerLayout.layout = layout }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                 }
-                Button("Reverse Direction") { model.library.preferences.rtl.toggle() }.keyboardShortcut("d", modifiers: [.command, .shift])
-                Button("Shift Page Pairing") { model.library.preferences.soloCover.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Reverse Direction") { model.readerLayout.rtl.toggle() }.keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Shift Page Pairing") { model.readerLayout.soloCover.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
                 Divider()
                 Button("Zoom In") { model.magnify(1.2) }.keyboardShortcut("=")
                 Button("Zoom Out") { model.magnify(1 / 1.2) }.keyboardShortcut("-")

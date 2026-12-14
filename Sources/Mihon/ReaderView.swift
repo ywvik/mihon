@@ -105,7 +105,7 @@ struct ReaderView: View {
             VStack(spacing: 0) {
                 GeometryReader { proxy in
                     Group {
-                        if prefs.layout == .strip { strip(proxy.size) }
+                        if model.readerLayout.layout == .strip { strip(proxy.size) }
                         else { spread(proxy.size) }
                     }
                     .background(prefs.paper ? Color(white: 0.94) : Color(white: 0.06))
@@ -142,7 +142,7 @@ struct ReaderView: View {
             }
             Button("Cancel", role: .cancel) { pageText = "" }
         }
-        .onChange(of: prefs.layout) { model.zoom = 1 }
+        .onChange(of: model.readerLayout.layout) { model.zoom = 1 }
         .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.page)") {
             guard model.autoplay else { return }
             try? await Task.sleep(for: .seconds(prefs.seconds))
@@ -156,14 +156,14 @@ struct ReaderView: View {
         let dimensions = indices.map { document.pages[$0].size }
         let ratios = dimensions.map { $0.width / $0.height }
         let widthHeight = max(1, size.width - gap) / max(0.01, ratios.reduce(0, +))
-        let height: CGFloat = switch prefs.scale {
+        let height: CGFloat = switch model.readerLayout.scale {
         case .fit: min(size.height, widthHeight)
         case .width: widthHeight
         case .height: size.height
         case .actual: (dimensions.map(\.height).max() ?? 1) / displayScale
         }
         let scaled = max(1, height * model.zoom)
-        let turn = prefs.rtl ? -1 : 1
+        let turn = model.readerLayout.rtl ? -1 : 1
         return ScrollView([.horizontal, .vertical]) {
             HStack(spacing: gap) {
                 ForEach(indices, id: \.self) { index in
@@ -181,7 +181,7 @@ struct ReaderView: View {
                 else { model.immersive.toggle() }
             }
         }
-        .defaultScrollAnchor(prefs.rtl ? .topTrailing : .topLeading)
+        .defaultScrollAnchor(model.readerLayout.rtl ? .topTrailing : .topLeading)
         .coordinateSpace(name: "viewport")
         .id(indices)
         .task(id: indices) {
@@ -220,16 +220,16 @@ struct ReaderView: View {
             Button { model.showChapters.toggle() } label: { Label("Chapters", systemImage: "sidebar.left") }.help("Chapters (⌘I)")
         }
         ToolbarItem(placement: .principal) {
-            Picker("Layout", selection: $model.library.preferences.layout) {
+            Picker("Layout", selection: $model.readerLayout.layout) {
                 ForEach(Layout.allCases) { layout in
                     Image(systemName: layout.icon).tag(layout).help(layout.rawValue)
                 }
             }.labelsHidden().pickerStyle(.segmented)
         }
         ToolbarItemGroup {
-            Button { model.library.preferences.rtl.toggle() } label: {
-                Label("Reading Direction", systemImage: prefs.rtl ? "arrow.left.to.line" : "arrow.right.to.line")
-            }.help(prefs.rtl ? "Right to left" : "Left to right")
+            Button { model.readerLayout.rtl.toggle() } label: {
+                Label("Reading Direction", systemImage: model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line")
+            }.help(model.readerLayout.rtl ? "Right to left" : "Left to right")
             Button { model.showPages = true } label: {
                 Label("Page Overview", systemImage: "square.grid.2x2")
             }.help("Page overview (⌘T)")
@@ -237,12 +237,13 @@ struct ReaderView: View {
                 Label("Bookmark", systemImage: item.bookmarks.contains(item.page) ? "bookmark.fill" : "bookmark")
             }.help("Bookmark page \(item.page + 1) (⌘B)")
             Menu {
-                Toggle("Read Right to Left", isOn: $model.library.preferences.rtl)
-                Toggle("First Page Alone", isOn: $model.library.preferences.soloCover)
+                Toggle("Remember Layout for This Series", isOn: $model.usesSeriesLayout)
+                Toggle("Read Right to Left", isOn: $model.readerLayout.rtl)
+                Toggle("First Page Alone", isOn: $model.readerLayout.soloCover)
                 Toggle("Light Background", isOn: $model.library.preferences.paper)
                 Toggle("Incognito Reading", isOn: $model.incognito)
                 DisplayFilters(model: model)
-                Picker("Scaling", selection: $model.library.preferences.scale) {
+                Picker("Scaling", selection: $model.readerLayout.scale) {
                     ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.inline)
                 Divider()
@@ -254,16 +255,16 @@ struct ReaderView: View {
     }
 
     private var footer: some View {
-        let delta = prefs.rtl ? -1 : 1
+        let delta = model.readerLayout.rtl ? -1 : 1
         return HStack(spacing: 13) {
             Button { model.chapter(-delta) } label: { Image(systemName: "backward.end") }.help("Change chapter")
-            Button { model.turn(-delta) } label: { Image(systemName: "chevron.left") }.help(prefs.rtl ? "Next" : "Previous")
+            Button { model.turn(-delta) } label: { Image(systemName: "chevron.left") }.help(model.readerLayout.rtl ? "Next" : "Previous")
             Slider(value: Binding(get: { Double(item.page) }, set: { model.go(Int($0.rounded())) }),
                    in: 0...Double(max(1, item.count - 1)), step: 1)
                 .disabled(item.count == 1)
-                .environment(\.layoutDirection, prefs.rtl ? .rightToLeft : .leftToRight)
+                .environment(\.layoutDirection, model.readerLayout.rtl ? .rightToLeft : .leftToRight)
                 .accessibilityLabel("Page")
-            Button { model.turn(delta) } label: { Image(systemName: "chevron.right") }.help(prefs.rtl ? "Previous" : "Next")
+            Button { model.turn(delta) } label: { Image(systemName: "chevron.right") }.help(model.readerLayout.rtl ? "Previous" : "Next")
             Button { model.chapter(delta) } label: { Image(systemName: "forward.end") }.help("Change chapter")
             Button(pageLabel) { model.jump = true }.monospacedDigit().fixedSize().help("Go to page (⌘G)")
                 .contentTransition(.numericText())
