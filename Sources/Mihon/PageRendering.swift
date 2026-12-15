@@ -78,7 +78,13 @@ extension CGImage {
 
 extension PageCache {
     func render(_ page: Page, limit: Int, part: PagePart, crop: Bool) -> CGImage? {
-        guard let original = image(for: page, limit: limit), let image = part.render(original) else { return nil }
-        return crop ? image.trimmingBorders() : image
+        guard !page.isMissing else { return nil }
+        if let existing = exactCached(for: page, limit: limit, part: part, crop: crop) { return existing }
+        guard let original = image(for: page, limit: limit), let parted = part.render(original) else { return nil }
+        let finalImage = crop ? parted.trimmingBorders() : parted
+        if part != .whole || crop {
+            store(finalImage, for: page, limit: limit, part: part, crop: crop)
+        }
+        return finalImage
     }
 }

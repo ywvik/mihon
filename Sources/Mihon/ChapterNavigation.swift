@@ -98,6 +98,11 @@ struct AdjacentChapter {
     var targetKey: URL { destination.targetKey }
 }
 
+enum PagerSlide: Equatable {
+    case spread(chapterID: URL, pages: [Int], secondHalf: Bool)
+    case transition(TransitionKind, fromID: URL, toID: URL?)
+}
+
 extension LibraryModel {
     func chapterRequest(for chapter: Chapter) -> ChapterRequest? {
         guard let waitingForChapter, waitingForChapter.origin == chapter.origin else { return nil }
@@ -220,7 +225,7 @@ extension LibraryModel {
                 selected = remote
             }
             try Task.checkCancellation()
-            guard active == item.id else { return }
+            guard current?.sourceSeriesKey == key else { return }
             if library.subscriptions?[key] != nil {
                 updateSeries(manga, chapters: chapters)
             } else {
@@ -609,10 +614,77 @@ extension LibraryModel {
         markLastSpread()
         syncAdjacentChapters()
         if let updated = library.chapters.first(where: { $0.id == target.id }) {
+            if let key = updated.sourceSeriesKey, sourceChapters(for: key) == nil, sourceRestoreTask == nil {
+                startSourceRestoreIfNeeded(for: updated)
+            }
             downloadAhead(after: updated)
         }
         preloadNextAfterLoad()
         preloadNextIfNearEnd()
+    }
+
+    private func spreads(for book: Document) -> Spreads {
+        if readerLayout.layout != .double { return book.single }
+        return readerLayout.soloCover ? book.coverFirst : book.pairs
+    }
+
+    private func splits(_ index: Int, in book: Document) -> Bool {
+        guard !readerLayout.layout.isStrip, readerSettings.paged.wide == .split,
+              book.pages.indices.contains(index) else { return false }
+        let size = book.pages[index].size
+        return size.width > size.height
+    }
+
+    func pagerSlide(offset: Int) -> PagerSlide? {
+        guard let current, let document, !readerLayout.layout.isStrip else { return nil }
+        if offset == 0 {
+            if let kind = viewerTransition {
+                return .transition(kind, fromID: current.id, toID: adjacentSlot(kind)?.destination.id)
+            }
+            return .spread(chapterID: current.id, pages: visible, secondHalf: secondHalf)
+        }
+        let forward = offset > 0
+        if let kind = viewerTransition {
+            switch (kind, forward) {
+            case (.next, false):
+                let last = document.pages.count - 1
+                return .spread(chapterID: current.id,
+                               pages: spreads.displayed(at: last, rtl: readerLayout.reversed),
+                               secondHalf: splits(last))
+            case (.next, true):
+                guard case .loaded(let nextChapter, let nextBook) = nextAdjacent?.state else { return nil }
+                let pages = spreads(for: nextBook).displayed(at: 0, rtl: readerLayout.reversed)
+                return .spread(chapterID: nextChapter.id, pages: pages, secondHalf: false)
+            case (.prev, true):
+                let pages = spreads.displayed(at: 0, rtl: readerLayout.reversed)
+                return .spread(chapterID: current.id, pages: pages, secondHalf: false)
+            case (.prev, false):
+                guard case .loaded(let prevChapter, let prevBook) = prevAdjacent?.state else { return nil }
+                let last = prevBook.pages.count - 1
+                let pages = spreads(for: prevBook).displayed(at: last, rtl: readerLayout.reversed)
+                return .spread(chapterID: prevChapter.id, pages: pages, secondHalf: splits(last, in: prevBook))
+            }
+        }
+
+        if splits(page), secondHalf == !forward {
+            return .spread(chapterID: current.id, pages: visible, secondHalf: !secondHalf)
+        }
+        if let targetPage = spreads.turn(from: page, by: forward ? 1 : -1) {
+            let pages = spreads.displayed(at: targetPage, rtl: readerLayout.reversed)
+            return .spread(chapterID: current.id, pages: pages, secondHalf: !forward && splits(targetPage))
+        }
+
+        let kind: TransitionKind = forward ? .next : .prev
+        let slot = adjacentSlot(kind)
+        let loaded = slot?.state.isLoaded == true
+        let gap = chapterTransition(for: kind)?.gap ?? 0
+        if readerSettings.alwaysShowTransition || gap > 0 || !loaded {
+            return .transition(kind, fromID: current.id, toID: slot?.destination.id)
+        }
+        guard case .loaded(let adjChapter, let adjBook) = slot?.state else { return nil }
+        let targetPage = forward ? 0 : adjBook.pages.count - 1
+        let pages = spreads(for: adjBook).displayed(at: targetPage, rtl: readerLayout.reversed)
+        return .spread(chapterID: adjChapter.id, pages: pages, secondHalf: !forward && splits(targetPage, in: adjBook))
     }
 
     func activateAdjacentFromStrip(chapterID: URL, page index: Int) {

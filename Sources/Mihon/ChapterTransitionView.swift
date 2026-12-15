@@ -139,14 +139,14 @@ struct ChapterTransitionView: View {
                             .frame(maxWidth: .infinity)
                     }
                     chapterBlock(header: bottomLabel, chapter: bottomChapter)
-                } else {
+                } else if transition.state != .loading {
                     noChapterCard(fallbackLabel)
                         .frame(maxWidth: .infinity)
                 }
             }
             .frame(maxWidth: 460, alignment: .leading)
 
-            if transition.to != nil {
+            if transition.to != nil || transition.state == .loading {
                 statusFooter
             }
         }

@@ -71,6 +71,12 @@ private final class PageStack: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     weak var reader: ReaderScrollView?
     private var singleClick: Task<Void, Never>?
+    private var dragOrigin = NSPoint.zero
+    private var lastPoint = NSPoint.zero
+    private var lastTime: TimeInterval = 0
+    private var dragVelocity: CGFloat = 0
+    private var draggingPage = false
+    private var panningZoom = false
 
     // Page buttons and context menus take priority over the reader’s tap zones.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -84,10 +90,61 @@ private final class PageStack: NSView {
 
     override func mouseDown(with event: NSEvent) {
         singleClick?.cancel()
+        dragOrigin = event.locationInWindow
+        lastPoint = dragOrigin
+        lastTime = event.timestamp
+        dragVelocity = 0
+        draggingPage = false
+        panningZoom = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let reader, !reader.isStripMode else { return }
+        let current = event.locationInWindow
+        let totalDX = current.x - dragOrigin.x
+        let totalDY = current.y - dragOrigin.y
+        if !draggingPage && !panningZoom {
+            guard hypot(totalDX, totalDY) >= 6 else { return }
+            let vertical = reader.isVerticalPaged
+            let delta = vertical ? totalDY : -totalDX
+            if reader.canPanZoom(horizontal: !vertical, delta: delta) {
+                panningZoom = true
+            } else {
+                draggingPage = true
+            }
+        }
+        let dt = max(0.001, event.timestamp - lastTime)
+        let stepDX = current.x - lastPoint.x
+        let stepDY = current.y - lastPoint.y
+        lastPoint = current
+        lastTime = event.timestamp
+
+        if panningZoom {
+            reader.panZoomBy(dx: -stepDX, dy: stepDY)
+            return
+        }
+
+        let vertical = reader.isVerticalPaged
+        // Window Y increases upward: dragging up advances a vertical page.
+        let axisTotal = vertical ? totalDY : -totalDX
+        let axisStep = vertical ? stepDY : -stepDX
+        let turnDirection = reader.pageTurnDirection(horizontal: !vertical, signedDistance: axisTotal)
+        dragVelocity = abs(axisStep) / CGFloat(dt) * (axisStep * axisTotal >= 0 ? 1 : -1)
+        let span = reader.interactiveSpan(vertical: vertical)
+        reader.updateInteractiveTurn(direction: turnDirection, progress: abs(axisTotal) / span)
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let reader else { return }
+        if draggingPage {
+            draggingPage = false
+            reader.endInteractiveTurn(velocity: dragVelocity, cancelled: false)
+            return
+        }
+        if panningZoom {
+            panningZoom = false
+            return
+        }
         if event.clickCount == 2 {
             reader.doubleTap()
         } else if event.clickCount == 1 {
@@ -123,6 +180,10 @@ private struct CanvasItemView: View {
     }
 }
 
+private final class SlideContainerView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 private extension NSEvent {
     var readerScrollEvent: NSEvent {
         // Natural Scrolling already supplies the inverse of the device movement.
@@ -146,6 +207,7 @@ final class ReaderScrollView: NSScrollView {
     private var prevTransition: ChapterTransition?
     private var nextTransition: ChapterTransition?
     private let stack = PageStack()
+    private let transitionOverlay = PageTransitionOverlay(frame: .zero)
     private var items = [CanvasItem]()
     private var frames = [CGRect]()
     private var hosts = [CanvasItem: NSHostingView<CanvasItemView>]()
@@ -159,10 +221,20 @@ final class ReaderScrollView: NSScrollView {
     private var zoom = 1.0
     private var changing = false
     private var wheelDistance: CGFloat = 0
+    private var wheelVelocity: CGFloat = 0
     private var wheelTurned = false
     private var wheelPanning = false
+    private var wheelInteractive = false
+    private var wheelHorizontal = false
     private var lastWheel = -Double.infinity
+    private var interactiveDirection: Int?
+    private var interactiveHasNeighbor = false
+    private var suppressNextTurnAnimation = false
     private var options: PageOptions { settings.options(for: mode.layout) }
+
+    var isStripMode: Bool { mode.layout.isStrip }
+    var isVerticalPaged: Bool { mode.layout == .vertical }
+    var isInteractiveTransitionActive: Bool { transitionOverlay.isActive }
 
     init(model: LibraryModel, chapterID: URL, document: Document) {
         self.model = model
@@ -174,9 +246,16 @@ final class ReaderScrollView: NSScrollView {
         stack.reader = self
         stack.wantsLayer = true
         documentView = stack
+        transitionOverlay.isHidden = true
+        addSubview(transitionOverlay)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        transitionOverlay.frame = bounds
+    }
 
     func update(snapshot: ReaderSnapshot) {
         guard snapshot.size.width > 1, snapshot.size.height > 1 else { return }
@@ -235,20 +314,19 @@ final class ReaderScrollView: NSScrollView {
 
         let restart = items.isEmpty || reset || (!snapshot.layout.layout.isStrip && itemsChanged) ||
             snapshot.settings.zoomStart != self.settings.zoomStart
-        let animateTurn = !changedMode && itemsChanged && !items.isEmpty && !snapshot.layout.layout.isStrip &&
-            snapshot.settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animateTurn = !suppressNextTurnAnimation && !changedMode && itemsChanged && !items.isEmpty &&
+            !snapshot.layout.layout.isStrip && snapshot.settings.animate &&
+            snapshot.settings.transitionAnimation != .none &&
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        suppressNextTurnAnimation = false
+
+        let outgoingSnapshot: CGImage?
         if animateTurn {
-            let transition = CATransition()
-            let forward = snapshot.turnDirection > 0
-            transition.type = .push
-            if snapshot.layout.layout == .vertical {
-                transition.subtype = forward ? .fromBottom : .fromTop
-            } else {
-                transition.subtype = forward == snapshot.layout.reversed ? .fromLeft : .fromRight
-            }
-            transition.duration = 0.21
-            transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            stack.layer?.add(transition, forKey: "page")
+            transitionOverlay.finish()
+            outgoingSnapshot = snapshotCurrentViewport()
+        } else {
+            if changedMode || snapshot.layout.layout.isStrip { transitionOverlay.finish() }
+            outgoingSnapshot = nil
         }
 
         let oldItems = items
@@ -260,6 +338,238 @@ final class ReaderScrollView: NSScrollView {
         viewport = snapshot.size
         items = nextItems
         arrange(restart: restart, oldItems: oldItems, oldFrames: oldFrames, refreshTransitions: transitionsChanged || resize)
+
+        if let outgoingSnapshot, let currentSlide = model.pagerSlide(offset: 0),
+           let incomingImage = renderSlideImage(for: currentSlide) {
+            transitionOverlay.frame = bounds
+            transitionOverlay.begin(
+                outgoingImage: outgoingSnapshot,
+                incomingImage: incomingImage,
+                animation: snapshot.settings.transitionAnimation,
+                forward: snapshot.turnDirection > 0,
+                layout: snapshot.layout,
+                background: backgroundColor(for: snapshot.settings.background)
+            )
+            transitionOverlay.animate(to: 1, duration: 0.22) { [weak self] in
+                self?.transitionOverlay.finish()
+            }
+        }
+    }
+
+    private func backgroundColor(for bg: ReaderBackground) -> NSColor {
+        switch bg {
+        case .black: .black
+        case .gray: NSColor(white: 0.28, alpha: 1)
+        case .white: .white
+        case .auto: .windowBackgroundColor
+        }
+    }
+
+    private func snapshotCurrentViewport() -> CGImage? {
+        let area = contentView.bounds
+        guard area.width > 1, area.height > 1 else { return nil }
+        let wasHidden = transitionOverlay.isHidden
+        transitionOverlay.isHidden = true
+        defer { transitionOverlay.isHidden = wasHidden }
+        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: area) else { return nil }
+        contentView.cacheDisplay(in: area, to: rep)
+        return rep.cgImage
+    }
+
+    private func renderSlideImage(for slide: PagerSlide) -> CGImage? {
+        guard viewport.width > 1, viewport.height > 1 else { return nil }
+        switch slide {
+        case .transition:
+            guard let slideView = makeSlideView(for: slide) else { return nil }
+            let frame = CGRect(origin: .zero, size: viewport)
+            slideView.frame = frame
+            slideView.layoutSubtreeIfNeeded()
+            guard let rep = slideView.bitmapImageRepForCachingDisplay(in: frame) else { return nil }
+            slideView.cacheDisplay(in: frame, to: rep)
+            return rep.cgImage
+
+        case .spread(let chapterID, let pages, let secondHalf):
+            guard let book = books[chapterID] else { return nil }
+            let slideItems: [CanvasItem] = pages.compactMap { index in
+                guard book.pages.indices.contains(index) else { return nil }
+                let parts = PagePart.parts(size: book.pages[index].size, options: options, reversed: mode.reversed)
+                return .page(chapterID: chapterID, index: index, part: parts[secondHalf ? parts.count - 1 : 0])
+            }
+            guard !slideItems.isEmpty else { return nil }
+            let slideFrames = pagedFrames(for: slideItems)
+            let scale = window?.backingScaleFactor ?? 2
+            let pixelW = max(1, Int((viewport.width * scale).rounded()))
+            let pixelH = max(1, Int((viewport.height * scale).rounded()))
+            guard let ctx = CGContext(data: nil, width: pixelW, height: pixelH, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.setFillColor(backgroundColor(for: settings.background).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+            ctx.interpolationQuality = .high
+
+            let prefs = model.library.preferences
+            let limit = max(pixelW, pixelH) <= 2560 ? 2560 : max(pixelW, pixelH) <= 4096 ? 4096 : 6144
+            for (item, frame) in zip(slideItems, slideFrames) {
+                guard case .page(let cid, let index, let part) = item,
+                      let itemBook = books[cid], itemBook.pages.indices.contains(index) else { continue }
+                let page = itemBook.pages[index]
+                let bitmap: CGImage? = PageCache.shared.cached(for: page, limit: limit, part: part, crop: options.crop)
+                    ?? page.render(limit: 1600).flatMap { raw in
+                        let parted = part.render(raw) ?? raw
+                        return options.crop ? parted.trimmingBorders() : parted
+                    }
+                guard let bitmap else { continue }
+                // CGContext origin is bottom-left; convert from flipped viewport coordinates.
+                let dest = CGRect(
+                    x: frame.minX * scale,
+                    y: (viewport.height - frame.maxY) * scale,
+                    width: frame.width * scale,
+                    height: frame.height * scale
+                )
+                ctx.draw(bitmap, in: dest)
+                if prefs.invert == true {
+                    ctx.saveGState()
+                    ctx.setBlendMode(.difference)
+                    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+                    ctx.fill(dest)
+                    ctx.restoreGState()
+                }
+                if prefs.reader.tint.enabled {
+                    let tint = prefs.reader.tint
+                    ctx.saveGState()
+                    ctx.setFillColor(CGColor(red: tint.red, green: tint.green, blue: tint.blue, alpha: tint.alpha))
+                    ctx.fill(dest)
+                    ctx.restoreGState()
+                }
+            }
+            return ctx.makeImage()
+        }
+    }
+
+    private func makeSlideView(for slide: PagerSlide) -> NSView? {
+        guard viewport.width > 1, viewport.height > 1 else { return nil }
+        let container = SlideContainerView(frame: CGRect(origin: .zero, size: viewport))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = backgroundColor(for: settings.background).cgColor
+
+        switch slide {
+        case .transition(let kind, _, _):
+            guard let transition = transitionData(for: kind) else { return nil }
+            let view = ChapterTransitionView(
+                transition: transition,
+                background: settings.background,
+                paddedHorizontally: 64
+            ) { [weak model] in
+                model?.retryAdjacent(kind)
+            }
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            host.frame = CGRect(origin: .zero, size: viewport)
+            container.addSubview(host)
+            return container
+
+        case .spread(let chapterID, let pages, let secondHalf):
+            guard let book = books[chapterID] else { return nil }
+            let slideItems: [CanvasItem] = pages.compactMap { index in
+                guard book.pages.indices.contains(index) else { return nil }
+                let parts = PagePart.parts(size: book.pages[index].size, options: options, reversed: mode.reversed)
+                return .page(chapterID: chapterID, index: index, part: parts[secondHalf ? parts.count - 1 : 0])
+            }
+            guard !slideItems.isEmpty else { return nil }
+            let slideFrames = pagedFrames(for: slideItems)
+            for (item, frame) in zip(slideItems, slideFrames) {
+                guard case .page(let cid, let index, let part) = item,
+                      let itemBook = books[cid], itemBook.pages.indices.contains(index) else { continue }
+                let pageView = PageView(
+                    model: model,
+                    chapterID: cid,
+                    page: itemBook.pages[index],
+                    index: index,
+                    frame: frame.size,
+                    part: part,
+                    crop: options.crop
+                ) { _ in }
+                let host = NSHostingView(rootView: pageView)
+                host.sizingOptions = []
+                host.frame = frame
+                container.addSubview(host)
+            }
+            return container
+        }
+    }
+
+    func canPanZoom(horizontal: Bool, delta: CGFloat) -> Bool {
+        let offset = horizontal ? contentView.bounds.minX : contentView.bounds.minY
+        let limit = horizontal ? stack.frame.width - viewport.width : stack.frame.height - viewport.height
+        return delta < 0 ? offset > 0.5 : offset < limit - 0.5
+    }
+
+    func panZoomBy(dx: CGFloat, dy: CGFloat) {
+        let current = contentView.bounds.origin
+        position(CGPoint(x: current.x + dx, y: current.y + dy))
+    }
+
+    func pageTurnDirection(horizontal: Bool, signedDistance: CGFloat) -> Int {
+        let axisDir = horizontal && mode.reversed ? -1 : 1
+        return signedDistance >= 0 ? axisDir : -axisDir
+    }
+
+    func interactiveSpan(vertical: Bool) -> CGFloat {
+        let axis = vertical ? viewport.height : viewport.width
+        return max(160, min(axis * 0.58, 360))
+    }
+
+    func updateInteractiveTurn(direction: Int, progress rawProgress: CGFloat) {
+        let clamped = min(max(0, rawProgress), 1)
+        if interactiveDirection != direction {
+            transitionOverlay.finish()
+            interactiveDirection = direction
+            let neighbor = model.pagerSlide(offset: direction)
+            interactiveHasNeighbor = neighbor != nil
+            let outgoing = snapshotCurrentViewport()
+            let incoming = neighbor.flatMap(renderSlideImage(for:))
+            transitionOverlay.frame = bounds
+            let style = settings.animate && settings.transitionAnimation != .none
+                ? settings.transitionAnimation : .basic
+            transitionOverlay.begin(
+                outgoingImage: outgoing,
+                incomingImage: incoming,
+                animation: style,
+                forward: direction > 0,
+                layout: mode,
+                background: backgroundColor(for: settings.background),
+                rubberBandOnly: !interactiveHasNeighbor
+            )
+        }
+        transitionOverlay.setProgress(clamped)
+    }
+
+    func endInteractiveTurn(velocity: CGFloat, cancelled: Bool) {
+        guard let direction = interactiveDirection else {
+            transitionOverlay.finish()
+            return
+        }
+        let currentProgress = transitionOverlay.progress
+        let shouldCommit = !cancelled && interactiveHasNeighbor && (currentProgress >= 0.16 || velocity >= 320)
+        interactiveDirection = nil
+        interactiveHasNeighbor = false
+
+        if shouldCommit {
+            let remaining = TimeInterval(max(0.08, (1 - currentProgress) * 0.22))
+            transitionOverlay.animate(to: 1, duration: remaining) { [weak self] in
+                guard let self else { return }
+                self.suppressNextTurnAnimation = true
+                self.model.turn(direction)
+                DispatchQueue.main.async { [weak self] in
+                    self?.transitionOverlay.finish()
+                }
+            }
+        } else {
+            let returnDuration = TimeInterval(max(0.08, currentProgress * 0.20))
+            transitionOverlay.animate(to: 0, duration: returnDuration) { [weak self] in
+                self?.transitionOverlay.finish()
+            }
+        }
     }
 
     private func buildItems(snapshot: ReaderSnapshot, options: PageOptions) -> [CanvasItem] {
@@ -351,6 +661,34 @@ final class ReaderScrollView: NSScrollView {
         return part.size(book.pages[index].size)
     }
 
+    private func pagedFrames(for targetItems: [CanvasItem]) -> [CGRect] {
+        let width = viewport.width
+        let height = viewport.height
+        let dimensions = targetItems.map(pageSize(for:))
+        let ratios = dimensions.map { $0.width / max(1, $0.height) }
+        let spacing = targetItems.count == 1 ? 0 : CGFloat(gap)
+        let fitWidth = max(1, width - spacing) / ratios.reduce(0, +)
+        let fit = min(height, fitWidth)
+        let wide = ratios.count == 1 && ratios[0] > 1
+        let pageHeight: CGFloat = switch mode.scale {
+        case .fit: settings.zoomWide && wide && height > width ? height : fit
+        case .width: fitWidth
+        case .height, .stretch: height
+        case .actual: (dimensions.map(\.height).max() ?? 1) / (window?.backingScaleFactor ?? 1)
+        case .smart: (width > height) == (ratios.reduce(0, +) > 1) ? fit : max(height, fitWidth)
+        }
+        let scaled = max(1, pageHeight * zoom)
+        let widths = ratios.map {
+            mode.scale == .stretch ? max(1, width - spacing) * zoom / CGFloat(targetItems.count) : scaled * $0
+        }
+        var x = max(0, (width - widths.reduce(0, +) - spacing) / 2)
+        return widths.map { pageWidth in
+            let frame = CGRect(x: x, y: max(0, (height - scaled) / 2), width: pageWidth, height: scaled)
+            x = frame.maxX + spacing
+            return frame
+        }
+    }
+
     private func arrange(restart: Bool, oldItems: [CanvasItem]? = nil, oldFrames: [CGRect]? = nil,
                          refreshTransitions: Bool = false) {
         guard !items.isEmpty else { return }
@@ -399,29 +737,7 @@ final class ReaderScrollView: NSScrollView {
         } else if items.count == 1, case .transition = items[0] {
             frames = [CGRect(origin: .zero, size: viewport)]
         } else {
-            let dimensions = items.map(pageSize(for:))
-            let ratios = dimensions.map { $0.width / max(1, $0.height) }
-            let spacing = items.count == 1 ? 0 : CGFloat(gap)
-            let fitWidth = max(1, width - spacing) / ratios.reduce(0, +)
-            let fit = min(height, fitWidth)
-            let wide = ratios.count == 1 && ratios[0] > 1
-            let pageHeight: CGFloat = switch mode.scale {
-            case .fit: settings.zoomWide && wide && height > width ? height : fit
-            case .width: fitWidth
-            case .height, .stretch: height
-            case .actual: (dimensions.map(\.height).max() ?? 1) / (window?.backingScaleFactor ?? 1)
-            case .smart: (width > height) == (ratios.reduce(0, +) > 1) ? fit : max(height, fitWidth)
-            }
-            let scaled = max(1, pageHeight * zoom)
-            let widths = ratios.map {
-                mode.scale == .stretch ? max(1, width - spacing) * zoom / CGFloat(items.count) : scaled * $0
-            }
-            var x = max(0, (width - widths.reduce(0, +) - spacing) / 2)
-            frames = widths.map { pageWidth in
-                let frame = CGRect(x: x, y: max(0, (height - scaled) / 2), width: pageWidth, height: scaled)
-                x = frame.maxX + spacing
-                return frame
-            }
+            frames = pagedFrames(for: items)
         }
 
         guard let extent = frames.last else { return }
@@ -669,14 +985,39 @@ final class ReaderScrollView: NSScrollView {
         let horizontal = abs(dx) > abs(dy)
         let delta = horizontal ? -dx : -dy
         let now = event.timestamp
+        let dt = max(0.001, now - lastWheel)
         let precise = event.hasPreciseScrollingDeltas
         if event.phase.contains(.began) || (event.phase.isEmpty && now - lastWheel > 0.22) {
             wheelTurned = false
             wheelPanning = false
+            wheelInteractive = false
+            wheelHorizontal = horizontal
             wheelDistance = 0
+            wheelVelocity = 0
         }
         lastWheel = now
         if wheelTurned { return }
+
+        let canInteractive = precise && !event.phase.isEmpty && settings.animate &&
+            settings.transitionAnimation != .none && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        if wheelInteractive {
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                wheelInteractive = false
+                wheelTurned = true
+                endInteractiveTurn(velocity: wheelVelocity, cancelled: event.phase.contains(.cancelled))
+                return
+            }
+            guard event.momentumPhase.isEmpty else { return }
+            let axisDelta = wheelHorizontal ? -dx : -dy
+            wheelDistance += axisDelta
+            wheelVelocity = abs(axisDelta) / CGFloat(dt) * (axisDelta * wheelDistance >= 0 ? 1 : -1)
+            let direction = pageTurnDirection(horizontal: wheelHorizontal, signedDistance: wheelDistance)
+            let span = interactiveSpan(vertical: !wheelHorizontal)
+            updateInteractiveTurn(direction: direction, progress: abs(wheelDistance) / span)
+            return
+        }
+
         let offset = horizontal ? contentView.bounds.minX : contentView.bounds.minY
         let limit = horizontal ? stack.frame.width - viewport.width : stack.frame.height - viewport.height
         let canPan = delta < 0 ? offset > 0.5 : offset < limit - 0.5
@@ -685,7 +1026,22 @@ final class ReaderScrollView: NSScrollView {
             super.scrollWheel(with: event)
             return
         }
-        guard delta != 0, event.momentumPhase.isEmpty else { return }
+        guard event.momentumPhase.isEmpty else { return }
+
+        if canInteractive {
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return }
+            guard delta != 0 else { return }
+            wheelInteractive = true
+            wheelHorizontal = horizontal
+            wheelDistance += delta
+            wheelVelocity = abs(delta) / CGFloat(dt)
+            let direction = pageTurnDirection(horizontal: wheelHorizontal, signedDistance: wheelDistance)
+            let span = interactiveSpan(vertical: !wheelHorizontal)
+            updateInteractiveTurn(direction: direction, progress: abs(wheelDistance) / span)
+            return
+        }
+
+        guard delta != 0 else { return }
         wheelDistance += delta
         guard !precise || abs(wheelDistance) >= 35 else { return }
         wheelTurned = true

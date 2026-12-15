@@ -342,4 +342,81 @@ final class ReaderModeTests: XCTestCase {
         XCTAssertEqual(model.library.chapters.first?.page, 2)
         XCTAssertLessThan(try XCTUnwrap(viewport.documentView).subviews.count, book.pages.count)
     }
+
+    @MainActor
+    func testInteractiveSwipeCommitCancelAndAllTransitionAnimations() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        defer { withExtendedLifetime(home) {} }
+        let model = LibraryModel(home: home.url)
+        let chapter = Chapter(url: home.url)
+        let page = Page(file: home.url, size: CGSize(width: 600, height: 800))
+        let book = Document(pages: Array(repeating: page, count: 4))
+        model.library.chapters = [chapter]
+        model.active = chapter.id
+        model.document = book
+        model.readerLayout.mode = .leftToRight
+        model.readerSettings.animate = true
+        model.readerSettings.transitionAnimation = .basic
+
+        XCTAssertEqual(model.pagerSlide(offset: 0), .spread(chapterID: chapter.id, pages: [0], secondHalf: false))
+        XCTAssertEqual(model.pagerSlide(offset: 1), .spread(chapterID: chapter.id, pages: [1], secondHalf: false))
+        XCTAssertEqual(model.pagerSlide(offset: -1), .transition(.prev, fromID: chapter.id, toID: nil))
+
+        let size = CGSize(width: 600, height: 400)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let viewport = ReaderScrollView(model: model, chapterID: chapter.id, document: book)
+        model.readerViewport = viewport
+        window.contentView = viewport
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        let info = model.chapterInfo(for: chapter)
+        viewport.update(snapshot: ReaderSnapshot(
+            currentID: chapter.id, currentBook: book, prevChapter: nil, nextChapter: nil,
+            prevTransition: .prev(from: info, to: nil, state: .wait),
+            nextTransition: .next(from: info, to: nil, state: .wait),
+            viewerTransition: nil, turnDirection: 1, size: size, layout: model.readerLayout,
+            settings: model.readerSettings, gap: 0, zoom: 1, visible: [0], secondHalf: false
+        ))
+        viewport.layoutSubtreeIfNeeded()
+
+        // Small swipe cancelled -> springs back and stays on page 0.
+        viewport.updateInteractiveTurn(direction: 1, progress: 0.08)
+        XCTAssertTrue(viewport.isInteractiveTransitionActive)
+        viewport.endInteractiveTurn(velocity: 0, cancelled: false)
+        for _ in 0..<50 where viewport.isInteractiveTransitionActive {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.page, 0)
+
+        // Larger swipe committed -> advances to page 1.
+        viewport.updateInteractiveTurn(direction: 1, progress: 0.35)
+        viewport.endInteractiveTurn(velocity: 200, cancelled: false)
+        for _ in 0..<50 where model.page != 1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.page, 1)
+
+        // Verify all 13 Android transition animations compute valid finite layer transforms.
+        let outLayer = CALayer()
+        let inLayer = CALayer()
+        let bgLayer = CALayer()
+        for anim in PageTransitionAnimation.allCases {
+            for mode in [ReadingMode.leftToRight, .rightToLeft, .vertical] {
+                var layout = SeriesLayout(Preferences())
+                layout.mode = mode
+                for progress in [CGFloat(0), 0.25, 0.5, 0.75, 1.0] {
+                    PageTransitionMath.apply(
+                        animation: anim, outgoing: outLayer, incoming: inLayer, backdrop: bgLayer,
+                        background: .black, size: size, progress: progress, forward: true, layout: layout
+                    )
+                    XCTAssertTrue(outLayer.opacity.isFinite && inLayer.opacity.isFinite)
+                    XCTAssertTrue(outLayer.position.x.isFinite && inLayer.position.x.isFinite)
+                }
+            }
+        }
+    }
 }

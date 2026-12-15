@@ -20,6 +20,22 @@ enum WidePage: String, Codable, CaseIterable {
     case whole = "Show whole", split = "Split wide pages", rotate = "Rotate wide pages to fit"
 }
 
+enum PageTransitionAnimation: String, Codable, CaseIterable {
+    case basic = "Basic"
+    case flip = "Page flip"
+    case flipLeft = "Page flip (left)"
+    case flipRight = "Page flip (right)"
+    case stackLeft = "Stack (left)"
+    case stackRight = "Stack (right)"
+    case stackUp = "Stack (up)"
+    case stackDown = "Stack (down)"
+    case cubeInside = "Cube (Inside)"
+    case cubeOutside = "Cube (Outside)"
+    case fade = "Fade"
+    case fadeWhite = "Fade to white"
+    case none = "None"
+}
+
 enum ZoneInversion: String, Codable, CaseIterable {
     case none = "None", horizontal = "Horizontal", vertical = "Vertical", both = "Both"
 }
@@ -68,6 +84,11 @@ struct ReaderSettings: Codable, Equatable {
     var pan = true
     var zoomWide = false
     var animate = true
+    var pageTransitionAnimation: PageTransitionAnimation?
+    var transitionAnimation: PageTransitionAnimation {
+        get { pageTransitionAnimation ?? .basic }
+        set { pageTransitionAnimation = newValue }
+    }
     var skipFilteredChapters: Bool?
     var skipFiltered: Bool {
         get { skipFilteredChapters ?? true }
@@ -191,6 +212,9 @@ struct ReaderPreferencesView: View {
         if !layout.layout.isStrip || !inReader {
             Section("Paged") {
                 navigation($model.readerSettings.paged)
+                Picker("Transition animation", selection: $model.readerSettings.transitionAnimation) {
+                    ForEach(PageTransitionAnimation.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Picker("Scale type", selection: $layout.scale) {
                     ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
                 }

@@ -7,13 +7,29 @@ actor PageCache {
 
     init() { images.totalCostLimit = 220 * 1024 * 1024 }
 
-    nonisolated private func key(for page: Page, limit: Int) -> NSString {
+    nonisolated private func key(for page: Page, limit: Int, part: PagePart = .whole, crop: Bool = false) -> NSString {
         let modified = try? page.file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return "\(page.file.path):\(modified?.timeIntervalSince1970 ?? 0):\(page.pdfIndex ?? 0):\(limit)" as NSString
+        return "\(page.file.path):\(modified?.timeIntervalSince1970 ?? 0):\(page.pdfIndex ?? 0):\(limit):\(part):\(crop)" as NSString
     }
 
     nonisolated func preview(for page: Page) -> CGImage? {
         images.object(forKey: key(for: page, limit: 2560))
+    }
+
+    nonisolated func exactCached(for page: Page, limit: Int, part: PagePart, crop: Bool) -> CGImage? {
+        guard !page.isMissing else { return nil }
+        return images.object(forKey: key(for: page, limit: limit, part: part, crop: crop))
+    }
+
+    nonisolated func cached(for page: Page, limit: Int, part: PagePart, crop: Bool) -> CGImage? {
+        if let exact = exactCached(for: page, limit: limit, part: part, crop: crop) { return exact }
+        if limit != 2560 { return exactCached(for: page, limit: 2560, part: part, crop: crop) }
+        return nil
+    }
+
+    func store(_ image: CGImage, for page: Page, limit: Int, part: PagePart, crop: Bool) {
+        images.setObject(image, forKey: key(for: page, limit: limit, part: part, crop: crop),
+                         cost: image.bytesPerRow * image.height)
     }
 
     func image(for page: Page, limit: Int) -> CGImage? {
@@ -64,16 +80,15 @@ struct PageView: View {
     @State private var bitmap: CGImage?
     @State private var failed = false
 
-    private var preview: CGImage? {
-        guard !page.isMissing, !crop, part == .whole else { return nil }
-        return PageCache.shared.preview(for: page)
+    private func preview(limit: Int) -> CGImage? {
+        PageCache.shared.cached(for: page, limit: limit, part: part, crop: crop)
     }
 
     var body: some View {
         let pixels = max(frame.width, frame.height) * displayScale
         let limit = pixels <= 2560 ? 2560 : pixels <= 4096 ? 4096 : 6144
         Group {
-            if let bitmap = bitmap ?? preview {
+            if let bitmap = bitmap ?? preview(limit: limit) {
                 let prefs = model.library.preferences
                 let image = Image(decorative: bitmap, scale: 1).resizable().interpolation(.high)
                 Group {
@@ -269,10 +284,16 @@ struct ReaderView: View {
             if !Task.isCancelled { showHint = false }
         }
         .task(id: nearbyPages.map { document.pages[$0] }) {
-            try? await Task.sleep(for: .milliseconds(35))
+            try? await Task.sleep(for: .milliseconds(25))
+            let options = settings.options(for: model.readerLayout.layout)
             for index in nearbyPages {
                 guard !Task.isCancelled else { return }
-                _ = await PageCache.shared.image(for: document.pages[index], limit: 2560)
+                let page = document.pages[index]
+                let parts = PagePart.parts(size: page.size, options: options, reversed: model.readerLayout.reversed)
+                for part in parts {
+                    guard !Task.isCancelled else { return }
+                    _ = await PageCache.shared.render(page, limit: 2560, part: part, crop: options.crop)
+                }
             }
         }
         .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.id)-\(item.page)-\(model.viewerTransition.map { "\($0)" } ?? "")") {
