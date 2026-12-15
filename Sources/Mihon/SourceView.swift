@@ -22,10 +22,13 @@ struct SourceView: View {
                     Spacer()
                     if let entry = model.library.subscriptions?[title.seriesKey] {
                         Button("Following") { model.seriesDetail = entry }
+                            .buttonStyle(.bordered)
                     } else {
                         Button("Follow") {
                             model.library.follow(FollowedSeries(manga: title, source: source.name, chapters: center.chapters))
-                        }.disabled(center.chapters.isEmpty)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(center.chapters.isEmpty)
                     }
                     Button { center.select(title, in: model) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh chapters")
                 } else {
@@ -56,7 +59,8 @@ struct SourceView: View {
             }
             else { titles }
         }
-        .padding(16)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
         .sheet(isPresented: $showingWebsite) {
             if let url = source.website { SourceWebsite(url: url) }
         }

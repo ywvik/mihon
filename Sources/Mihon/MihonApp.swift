@@ -38,7 +38,8 @@ struct MihonApp: App {
             }
             .preferredColorScheme(model.scheme)
         }
-        .defaultSize(width: 1160, height: 820)
+        .defaultSize(width: 1180, height: 820)
+        .windowToolbarStyle(.unified)
         .commands {
             if !model.privacy.locked { ReaderCommands(model: model) }
         }
@@ -179,17 +180,23 @@ struct RootView: View {
                 LibraryView(model: model)
             }
             if model.loading || model.importing {
-                HStack {
+                HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     if model.waitingForChapter != nil {
                         Text("Opening chapter…")
                         Button("Cancel") { model.cancelChapterWait() }
+                            .controlSize(.small)
                     } else {
                         Text(model.loading ? "Opening manga…" : "Scanning library…")
-                        if model.loading { Button("Cancel") { model.close() } }
+                        if model.loading {
+                            Button("Cancel") { model.close() }
+                                .controlSize(.small)
+                        }
                     }
                 }
-                .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .liquidGlass(in: Capsule())
             }
             if dragging {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(.tint, style: .init(lineWidth: 4, dash: [10]))

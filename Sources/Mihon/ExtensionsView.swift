@@ -38,16 +38,19 @@ struct ExtensionsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .disabled(center.busy && !center.addingStore)
             if let work = center.work {
-                Divider()
-                HStack {
+                HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(work)
-                    Spacer()
-                    Button("Cancel") { center.cancel() }
-                }.padding(12)
+                    Text(work).font(.callout)
+                    Button("Cancel") { center.cancel() }.controlSize(.small)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .liquidGlass(in: Capsule())
+                .padding(.bottom, 12)
             } else if let status = center.status {
-                Divider()
-                Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2).padding(10)
+                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .liquidGlass(in: Capsule())
+                    .padding(.bottom, 12)
             }
         }
         .onAppear { if center.runtime.installed && center.api == nil { center.start() } }
@@ -111,56 +114,67 @@ struct ExtensionsView: View {
     }
 
     @ViewBuilder private func browseHeader(_ api: ExtensionAPI) -> some View {
-        HStack(spacing: 18) {
-            if showSearch {
-                TextField("Search extensions", text: $filter).textFieldStyle(.roundedBorder).focused($searchFocused)
-                Button { showSearch = false; filter = "" } label: { Image(systemName: "xmark") }
-            } else {
-                Text("Browse").font(.title2)
-                Spacer()
-                if center.section == .sources {
-                    Button { searching = true } label: { Image(systemName: "globe.badge.chevron.backward") }
-                        .help("Search sources").accessibilityLabel("Search sources").disabled(visibleSources.isEmpty)
-                    Button { showFilters = true } label: { Image(systemName: "line.3.horizontal.decrease") }
-                        .help("Filter sources").accessibilityLabel("Filter sources")
-                } else if center.section == .extensions {
-                    Button { showSearch = true; searchFocused = true } label: { Image(systemName: "magnifyingglass") }
-                        .help("Search extensions").accessibilityLabel("Search extensions")
-                    Menu {
-                        Button("Filter") { showFilters = true }
-                        Button("Extension stores") { center.manageStores() }
-                        Divider()
-                        Button("Refresh") { center.refreshStores() }
-                        Button("Install from File…") { chooseFile(api) }
-                        Button("Stop Extension Helper") { model.pauseDownloads(); center.stop() }
-                    } label: { Text("⋮").font(.title2).frame(width: 20, height: 22) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("More options").accessibilityLabel("More options")
-                }
-            }
-        }
-        .font(.title3).buttonStyle(.plain).padding(.horizontal, 20).frame(height: 58)
-        .popover(isPresented: $showFilters, arrowEdge: .bottom) { filters }
-        HStack(spacing: 0) {
-            ForEach(ExtensionCenter.Section.tabs, id: \.self) { tab in
-                let selected = center.section == tab
-                Button {
+        HStack(spacing: 12) {
+            Picker("Section", selection: Binding(
+                get: { center.section },
+                set: { tab in
                     if tab == .extensions { center.showExtensions() }
                     else {
-                        if tab == .sources && selected { center.backToSources() }
+                        if tab == .sources && center.section == .sources { center.backToSources() }
                         center.section = tab
                     }
                     center.status = nil
-                } label: {
-                    Text(tab.rawValue).font(.headline)
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                        .padding(.vertical, 12)
-                        .overlay(alignment: .bottom) {
-                            if selected { Capsule().fill(.tint).frame(height: 3) }
-                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            )) {
+                ForEach(ExtensionCenter.Section.tabs, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 320)
+
+            Spacer()
+
+            if showSearch {
+                TextField("Search extensions", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
+                    .focused($searchFocused)
+                Button { showSearch = false; filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+            } else if center.section == .sources {
+                Button { searching = true } label: {
+                    Label("Search Sources", systemImage: "magnifyingglass")
+                }
+                .help("Search across all sources")
+                .disabled(visibleSources.isEmpty)
+                Button { showFilters = true } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+                .help("Filter sources")
+                .accessibilityLabel("Filter sources")
+            } else if center.section == .extensions {
+                Button { showSearch = true; searchFocused = true } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .help("Search extensions")
+                .accessibilityLabel("Search extensions")
+                Menu {
+                    Button("Filter") { showFilters = true }
+                    Button("Extension stores") { center.manageStores() }
+                    Divider()
+                    Button("Refresh") { center.refreshStores() }
+                    Button("Install from File…") { chooseFile(api) }
+                    Button("Stop Extension Helper") { model.pauseDownloads(); center.stop() }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("More options").accessibilityLabel("More options")
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .popover(isPresented: $showFilters, arrowEdge: .bottom) { filters }
         Divider()
     }
 

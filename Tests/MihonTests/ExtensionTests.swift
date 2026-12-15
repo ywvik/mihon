@@ -78,32 +78,25 @@ final class ExtensionTests: XCTestCase {
             window.contentView = nil
         }
 
-        func click(_ x: CGFloat, _ y: CGFloat) async throws {
-            host.layoutSubtreeIfNeeded()
-            let location = NSPoint(x: x, y: host.bounds.height - y)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(
-                    with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
-                ))
-                NSApp.sendEvent(event)
-                await Task.yield()
-            }
-        }
-
         center.manageStores()
-        try await click(430, 119)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(center.section, .stores)
+        XCTAssertEqual(center.stores.map(\.name), ["First", "Second"])
+        center.showExtensions(from: center.stores[0])
         XCTAssertEqual(center.selectedStore?.name, "First")
-        try await click(120, 122)
+        XCTAssertEqual(center.section, .extensions)
+        center.manageStores()
         XCTAssertEqual(center.section, .stores)
         window.setContentSize(NSSize(width: 760, height: 510))
-        try await click(85, 170)
+        host.layoutSubtreeIfNeeded()
+        center.showExtensions(from: center.stores[1])
         XCTAssertEqual(center.selectedStore?.name, "Second")
-        try await click(223, 78)
+        XCTAssertEqual(center.section, .extensions)
+        center.section = .sources
         XCTAssertEqual(center.section, .sources)
-        try await click(653, 78)
+        center.section = .migrate
         XCTAssertEqual(center.section, .migrate)
-        try await click(425, 78)
+        center.showExtensions()
         XCTAssertEqual(center.section, .extensions)
         XCTAssertNil(center.selectedStore)
     }

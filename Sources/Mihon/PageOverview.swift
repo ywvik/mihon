@@ -70,10 +70,11 @@ private struct Miniature: View {
     @State private var failed = false
 
     var body: some View {
+        let preview = image ?? PageCache.shared.cached(for: page, limit: 384, part: .whole, crop: false)
         Rectangle().fill(.quaternary).aspectRatio(0.72, contentMode: .fit)
             .overlay {
-                if let image {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                if let preview {
+                    Image(decorative: preview, scale: 1).resizable().scaledToFit()
                 } else if failed {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
                 } else { ProgressView().controlSize(.small) }

@@ -116,7 +116,8 @@ struct PageView: View {
                     } else {
                         ReloadChapterButton(model: model, index: index).fixedSize()
                     }
-                }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }.padding(20)
+                    .liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -197,38 +198,51 @@ struct ReaderView: View {
                 ReaderChapters(model: model, item: item).frame(width: 260)
                 Divider()
             }
-            VStack(spacing: 0) {
-                GeometryReader { proxy in
-                    ReaderCanvas(model: model, item: item, document: document, size: proxy.size)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .background(settings.background.color)
-                        .overlay {
-                            if verticalSlider && !model.immersive { verticalNavigator(proxy.size) }
-                            if showHint && settings.showZones { zones }
-                            if let flash { flash.allowsHitTesting(false) }
-                        }
-                        .overlay(alignment: .bottom) {
+            GeometryReader { proxy in
+                ReaderCanvas(model: model, item: item, document: document, size: proxy.size)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .background(settings.background.color)
+                    .overlay {
+                        if verticalSlider && !model.immersive { verticalNavigator(proxy.size) }
+                        if showHint && settings.showZones { zones }
+                        if let flash { flash.allowsHitTesting(false) }
+                    }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 10) {
                             if showHint && settings.showMode {
-                                Text(model.readerLayout.mode.rawValue).padding(10).background(.regularMaterial, in: Capsule())
-                                    .padding(.bottom, 30).allowsHitTesting(false)
+                                Text(model.readerLayout.mode.rawValue)
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .liquidGlass(in: Capsule(), tint: .black.opacity(0.45))
+                                    .environment(\.colorScheme, .dark)
+                                    .allowsHitTesting(false)
                             }
                             if settings.showNumber && model.immersive {
-                                Text(pageLabel).monospacedDigit().padding(5).foregroundStyle(.white)
-                                    .background(.black.opacity(0.6), in: Capsule()).padding(6).allowsHitTesting(false)
+                                Text(pageLabel).monospacedDigit()
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .liquidGlass(in: Capsule(), tint: .black.opacity(0.45))
+                                    .environment(\.colorScheme, .dark)
+                                    .allowsHitTesting(false)
+                            }
+                            if !model.immersive {
+                                LiquidGlassGroup {
+                                    footer
+                                        .frame(maxWidth: 760)
+                                }
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
-                        .simultaneousGesture(MagnifyGesture().onChanged { gesture in
-                            model.magnify(gesture.magnification / pinch)
-                            pinch = gesture.magnification
-                        }.onEnded { _ in pinch = 1 })
-                }
-                if !model.immersive {
-                    footer
-                        .frame(maxWidth: 780)
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .frame(maxWidth: .infinity)
-                        .background(settings.background.color)
-                }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                        .animation(.snappy(duration: 0.22), value: model.immersive)
+                    }
+                    .simultaneousGesture(MagnifyGesture().onChanged { gesture in
+                        model.magnify(gesture.magnification / pinch)
+                        pinch = gesture.magnification
+                    }.onEnded { _ in pinch = 1 })
             }
         }
         .navigationTitle(item.title)
@@ -340,7 +354,9 @@ struct ReaderView: View {
             Button { model.chapter(-1) } label: { Image(systemName: "chevron.up.to.line") }.help("Previous chapter")
             slider.frame(width: height).rotationEffect(.degrees(90)).frame(width: 22, height: height)
             Button { model.chapter(1) } label: { Image(systemName: "chevron.down.to.line") }.help("Next chapter")
-        }.buttonStyle(.plain).padding(10).background(.regularMaterial, in: Capsule()).padding(10)
+        }.buttonStyle(.plain).padding(10)
+            .liquidGlass(in: Capsule(), tint: settings.background == .white ? .white.opacity(0.35) : .black.opacity(0.45))
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: settings.navigatorLeft ? .leading : .trailing)
     }
 
@@ -438,22 +454,8 @@ struct ReaderView: View {
             }.help("Hide controls (⇧⌘H)")
         }.buttonStyle(.plain)
             .foregroundStyle(settings.background == .white ? Color.black : Color.white)
-            .padding(.horizontal, 18).frame(height: 39)
-            .modifier(ReaderBar())
+            .padding(.horizontal, 18).frame(height: 40)
+            .liquidGlass(in: Capsule(), tint: settings.background == .white ? .white.opacity(0.35) : .black.opacity(0.45))
             .environment(\.colorScheme, settings.background == .white ? .light : .dark)
-    }
-}
-
-private struct ReaderBar: ViewModifier {
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.glassEffect(.regular, in: .capsule)
-        } else {
-            content.background(.regularMaterial, in: Capsule())
-        }
-        #else
-        content.background(.regularMaterial, in: Capsule())
-        #endif
     }
 }

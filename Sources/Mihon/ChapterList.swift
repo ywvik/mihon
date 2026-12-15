@@ -22,20 +22,21 @@ struct ChapterList: View {
                                         local: local, completed: completed, stars: stars)
         let batch = selection.isEmpty ? filtered : filtered.filter { selection.contains($0.id) }
         return VStack {
-            HStack(spacing: 14) {
-                MangaCover(model: model, manga: manga).frame(width: 62)
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 16) {
+                MangaCover(model: model, manga: manga).frame(width: 78)
+                VStack(alignment: .leading, spacing: 6) {
                     if let author = manga.author, !author.isEmpty {
                         Text(author).font(.headline).lineLimit(1)
                     }
                     if let description = manga.description, !description.isEmpty {
-                        Text(description).foregroundStyle(.secondary).lineLimit(2)
+                        Text(description).font(.callout).foregroundStyle(.secondary).lineLimit(3)
                     }
                     if !chapters.isEmpty {
                         startReading(local: local, completed: completed, queued: queued)
+                            .padding(.top, 2)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.bottom, 6)
+            }.padding(.bottom, 8)
             HStack {
                 let filter = chapters.count == 1 ? "Filter 1 chapter" : "Filter \(chapters.count) chapters"
                 TextField(filter, text: $query).textFieldStyle(.roundedBorder)

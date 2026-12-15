@@ -3,40 +3,73 @@ import SwiftUI
 struct LibraryNavigation: View {
     @Bindable var model: LibraryModel
 
-    var body: some View {
-        VStack(spacing: 8) {
-            Spacer()
-            ForEach([Shelf.library, .updates, .history, .extensions, .more], id: \.self) { shelf in
-                let selected = model.shelf == shelf || (shelf == .extensions && model.shelf == .browse)
-                let count = model.badge(for: shelf)
-                Button {
-                    if shelf == .extensions {
-                        model.extensions.backToSources()
-                        model.extensions.section = .sources
-                    }
-                    model.shelf = shelf
-                    model.selectedSeries = nil
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: shelf.icon).font(.system(size: 18, weight: .medium))
-                            .frame(width: 54, height: 31)
-                            .background(selected ? Color.accentColor.opacity(0.23) : .clear, in: Capsule())
-                            .overlay(alignment: .topTrailing) {
-                                if count > 0 {
-                                    Text(count.formatted()).font(.caption2.bold()).foregroundStyle(.white)
-                                        .padding(.horizontal, 5).frame(minHeight: 15)
-                                        .background(.red, in: Capsule()).offset(x: 5, y: -4)
-                                }
-                            }
-                        Text(shelf.title).font(.callout.weight(selected ? .semibold : .regular))
-                    }.frame(width: 88, height: 55).contentShape(Rectangle())
+    private var selection: Binding<Shelf?> {
+        Binding(
+            get: { model.shelf },
+            set: { newValue in
+                guard let shelf = newValue else { return }
+                if shelf == .extensions {
+                    model.extensions.backToSources()
+                    model.extensions.section = .sources
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .disabled(!model.inSidebar(shelf))
+                model.shelf = shelf
+                model.selectedSeries = nil
             }
-            Spacer()
-        }.frame(width: 94).background(.bar)
+        )
+    }
+
+    var body: some View {
+        let collections = [Shelf.current, .updates, .history, .favorites, .bookmarks].filter(model.inSidebar)
+        List(selection: selection) {
+            Section("Library") {
+                sidebarRow(.library)
+                ForEach(collections, id: \.self) { shelf in
+                    sidebarRow(shelf)
+                }
+            }
+
+            if !model.categories.isEmpty {
+                Section("Categories") {
+                    ForEach(model.categories, id: \.self) { name in
+                        sidebarRow(.category(name))
+                    }
+                }
+            }
+
+            Section("Discover") {
+                sidebarRow(.extensions)
+                if model.inSidebar(.browse) {
+                    sidebarRow(.browse)
+                }
+                sidebarRow(.more)
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            if model.incognito || model.downloadedOnly {
+                HStack(spacing: 8) {
+                    if model.incognito {
+                        Label("Incognito", systemImage: "eyeglasses")
+                    }
+                    if model.downloadedOnly {
+                        Label("Offline", systemImage: "arrow.down.circle")
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .liquidGlass(in: Capsule())
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private func sidebarRow(_ shelf: Shelf) -> some View {
+        let count = model.badge(for: shelf)
+        return Label(shelf.title, systemImage: shelf.icon)
+            .tag(shelf)
+            .badge(count)
     }
 }
 
@@ -88,6 +121,8 @@ struct MoreView: View {
                     }
                 } label: { Label("Show collections", systemImage: "sidebar.left") }
             }
-        }.formStyle(.grouped)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 }

@@ -66,9 +66,20 @@ final class LibraryModel {
     var library = Library() {
         didSet {
             saveTask?.cancel()
+            let snapshot = library
+            let destination = storage
             saveTask = Task {
                 try? await Task.sleep(for: .milliseconds(350))
-                if !Task.isCancelled { save() }
+                guard !Task.isCancelled else { return }
+                let failure: String? = await Task.detached(priority: .utility) {
+                    do {
+                        try snapshot.backup().write(to: destination, options: .atomic)
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
+                }.value
+                if let failure, !Task.isCancelled { self.error = failure }
             }
         }
     }

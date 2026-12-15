@@ -4,12 +4,18 @@ import UniformTypeIdentifiers
 
 actor SeriesCovers {
     private let directory: URL
-    private let images = NSCache<NSString, CGImage>()
+    // NSCache is thread-safe so covers draw synchronously on frame 0 without placeholder flash.
+    nonisolated(unsafe) private let images = NSCache<NSString, CGImage>()
     private var requests = [String: Task<CGImage?, Never>]()
 
     init(home: URL) {
         directory = home.appendingPathComponent("Covers", isDirectory: true)
         images.totalCostLimit = 40 * 1024 * 1024
+    }
+
+    nonisolated func cached(_ key: String) -> CGImage? {
+        guard key.count == 64, key.allSatisfy(\.isHexDigit) else { return nil }
+        return images.object(forKey: key as NSString)
     }
 
     func stored(_ key: String, keep: Bool = false) -> CGImage? {
@@ -85,22 +91,24 @@ struct CoverArtwork: View {
     var body: some View {
         Rectangle().fill(.quaternary).aspectRatio(0.7, contentMode: .fit)
             .overlay {
-                GeometryReader { geometry in
-                    if let image {
-                        Image(decorative: image, scale: 1).resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    } else {
-                        let hue = Double(title.utf8.reduce(0) { ($0 * 31 + Int($1)) % 360 }) / 360
-                        let tint = Color(hue: hue, saturation: 0.53, brightness: 0.65)
-                        Rectangle().fill(tint.gradient)
-                            .overlay {
-                                Text(title.prefix(1).uppercased())
-                                    .font(.system(size: geometry.size.width * 0.5, weight: .bold, design: .serif))
-                                    .foregroundStyle(.white.opacity(0.88))
-                            }
-                    }
-                }.clipped()
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    let hue = Double(title.utf8.reduce(0) { ($0 * 31 + Int($1)) % 360 }) / 360
+                    let tint = Color(hue: hue, saturation: 0.48, brightness: 0.62)
+                    Rectangle().fill(tint.gradient)
+                        .overlay {
+                            Text(title.prefix(1).uppercased())
+                                .font(.system(size: 46, weight: .bold, design: .rounded))
+                                .minimumScaleFactor(0.4)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(8)
+                        }
+                }
             }
+            .clipped()
             .accessibilityLabel(title)
     }
 }
@@ -127,12 +135,22 @@ struct MangaCover: View {
         item = model.library.chapters.first { $0.sourceSeriesKey == seriesKey }
     }
 
+    private var cachedImage: CGImage? {
+        if let key, item?.coverPage == nil, let hit = model.seriesCovers.cached(key) {
+            return hit
+        }
+        if let item, let hit = Covers.shared.cached(item.url, index: item.coverPage ?? 0) {
+            return hit
+        }
+        return nil
+    }
+
     var body: some View {
         let title = manga?.title ?? item.map { $0.series.isEmpty ? $0.title : $0.series } ?? ""
         let keep = !model.incognito && (item != nil || key.flatMap { model.library.subscriptions?[$0] } != nil)
         let client = model.extensions.api
         let identity = "\(key ?? "")-\(item?.url.path ?? "")-\(item?.coverPage ?? -1)-\(manga?.id ?? -1)"
-        CoverArtwork(title: title, image: image)
+        CoverArtwork(title: title, image: image ?? cachedImage)
             .bookCover()
             .task(id: "\(identity)-\(keep)-\(client != nil)") {
                 if let key, item?.coverPage == nil, let cached = await model.seriesCovers.stored(key, keep: keep) {
@@ -164,9 +182,9 @@ struct MangaGrid<Content: View>: View {
 
     var body: some View {
         if list {
-            LazyVStack(spacing: 0, content: content)
+            LazyVStack(spacing: 2, content: content)
         } else {
-            let size = GridItem.Size.adaptive(minimum: coverSize, maximum: coverSize * 1.5)
+            let size = GridItem.Size.adaptive(minimum: coverSize, maximum: coverSize * 1.45)
             LazyVGrid(columns: [GridItem(size, spacing: 20, alignment: .top)], spacing: 24, content: content)
         }
     }
@@ -174,12 +192,20 @@ struct MangaGrid<Content: View>: View {
 
 private actor Covers {
     static let shared = Covers()
-    private let cache = NSCache<NSString, CGImage>()
+    nonisolated(unsafe) private let cache = NSCache<NSString, CGImage>()
     init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
-    func thumbnail(_ url: URL, index: Int) -> CGImage? {
+    nonisolated private func cacheKey(_ url: URL, index: Int) -> NSString {
         let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let key = "\(url.absoluteString):\(index):\(date?.timeIntervalSince1970 ?? 0)" as NSString
+        return "\(url.absoluteString):\(index):\(date?.timeIntervalSince1970 ?? 0)" as NSString
+    }
+
+    nonisolated func cached(_ url: URL, index: Int) -> CGImage? {
+        cache.object(forKey: cacheKey(url, index: index))
+    }
+
+    func thumbnail(_ url: URL, index: Int) -> CGImage? {
+        let key = cacheKey(url, index: index)
         if let cached = cache.object(forKey: key) { return cached }
         guard !Task.isCancelled, let book = try? Documents.load(url, coverOnly: index == 0) else { return nil }
         let page = book.pages.indices.contains(index) ? book.pages[index] : book.pages.first

@@ -5,23 +5,52 @@ struct LibraryView: View {
     @State private var categoryItem: Chapter?
     @State private var newCategory = ""
     @State private var removing: Chapter?
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @AppStorage("coverSize") private var coverSize = 166.0
     @AppStorage("listStyle") private var listStyle = false
 
+    private var subtitleText: String {
+        guard ![.extensions, .browse, .more].contains(model.shelf) else { return "" }
+        let items = visibleItems
+        let follows = model.matchingSeries
+        var parts = [String]()
+        if !follows.isEmpty { parts.append("\(follows.count) followed") }
+        if !items.isEmpty { parts.append("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var visibleItems: [Chapter] {
+        model.filtered.filter { item in
+            guard let folder = model.selectedSeries else { return true }
+            return item.url.deletingLastPathComponent() == folder
+        }
+    }
+
     var body: some View {
         let browsing = model.shelf == .extensions
-        let stores = browsing && model.extensions.section == .stores && model.extensions.api != nil
         let collectionShelf = !browsing && ![.browse, .more].contains(model.shelf)
-        return HStack(spacing: 0) {
-            if !stores {
-                LibraryNavigation(model: model)
-                Divider()
-            }
+        return NavigationSplitView(columnVisibility: $columnVisibility) {
+            LibraryNavigation(model: model)
+                .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
+        } detail: {
             NavigationStack {
                 detail
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(browsing ? "Mihon" : model.selectedSeries?.lastPathComponent ?? model.shelf.title)
+            .navigationTitle(browsing ? "Browse" : model.selectedSeries?.lastPathComponent ?? model.shelf.title)
+            .navigationSubtitle(subtitleText)
+            .overlay(alignment: .bottomTrailing) {
+                if let status = model.status, !status.isEmpty {
+                    Text(status)
+                        .font(.callout)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlass(in: Capsule())
+                        .padding(16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: model.status)
             .toolbar {
                 if model.selectedSeries != nil {
                     ToolbarItem(placement: .navigation) {
@@ -32,20 +61,6 @@ struct LibraryView: View {
                     }
                 }
                 if collectionShelf && (!model.library.chapters.isEmpty || !model.library.following.isEmpty) {
-                    ToolbarItem {
-                        Menu {
-                            ForEach(([Shelf.library] + Shelf.collections + [.browse]).filter(model.inSidebar), id: \.self) { shelf in
-                                Button(shelf.title) { model.shelf = shelf }
-                            }
-                            if !model.categories.isEmpty {
-                                Section("Categories") {
-                                    ForEach(model.categories, id: \.self) { name in
-                                        Button(name) { model.shelf = .category(name) }
-                                    }
-                                }
-                            }
-                        } label: { Label("Collections", systemImage: "books.vertical") }.help("Collections")
-                    }
                     if model.selectedSeries == nil && model.shelf != .bookmarks {
                         ToolbarItem {
                             Picker("View", selection: $listStyle) {
@@ -138,10 +153,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var collection: some View {
-        let items = model.filtered.filter { item in
-            guard let folder = model.selectedSeries else { return true }
-            return item.url.deletingLastPathComponent() == folder
-        }
+        let items = visibleItems
         let follows = model.matchingSeries
         if items.isEmpty && follows.isEmpty {
             if !model.query.isEmpty {
@@ -158,44 +170,35 @@ struct LibraryView: View {
                 } actions: { Button("Show Completed") { model.library.preferences.hideRead = false } }
             }
         } else {
-            VStack(spacing: 0) {
-                ScrollView {
-                    if model.shelf == .library && model.selectedSeries == nil && model.query.isEmpty {
-                        let recent = model.recentSeries
-                        if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
+            ScrollView {
+                if model.shelf == .library && model.selectedSeries == nil && model.query.isEmpty {
+                    let recent = model.recentSeries
+                    if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
+                }
+                if !follows.isEmpty {
+                    FollowingView(model: model, entries: follows)
+                    if !items.isEmpty {
+                        Text("On This Mac").font(.title2.bold())
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
                     }
-                    if !follows.isEmpty {
-                        FollowingView(model: model, entries: follows)
-                        if !items.isEmpty {
-                            Text("On This Mac").font(.title2.bold())
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
-                        }
-                    }
-                    let list = listStyle || model.selectedSeries != nil || model.shelf == .bookmarks
-                    MangaGrid(list: list) {
-                        if !list && model.shelf == .library && model.query.isEmpty {
-                            let groups = Dictionary(grouping: items) { $0.series.isEmpty ? $0.url : $0.url.deletingLastPathComponent() }
-                            ForEach(items) { item in
-                                let key = item.series.isEmpty ? item.url : item.url.deletingLastPathComponent()
-                                if let chapters = groups[key], chapters.count > 1 {
-                                    if item.id == chapters.first?.id { seriesCard(key, chapters: chapters) }
-                                } else {
-                                    chapterEntry(item, list: false)
-                                }
+                }
+                let list = listStyle || model.selectedSeries != nil || model.shelf == .bookmarks
+                MangaGrid(list: list) {
+                    if !list && model.shelf == .library && model.query.isEmpty {
+                        let groups = Dictionary(grouping: items) { $0.series.isEmpty ? $0.url : $0.url.deletingLastPathComponent() }
+                        ForEach(items) { item in
+                            let key = item.series.isEmpty ? item.url : item.url.deletingLastPathComponent()
+                            if let chapters = groups[key], chapters.count > 1 {
+                                if item.id == chapters.first?.id { seriesCard(key, chapters: chapters) }
+                            } else {
+                                chapterEntry(item, list: false)
                             }
-                        } else {
-                            ForEach(items) { item in chapterEntry(item, list: list) }
                         }
-                    }.padding(.horizontal, 24).padding(.vertical, list ? 6 : 24)
-                }.id(model.shelf)
-                Divider()
-                HStack {
-                    if !follows.isEmpty { Text("\(follows.count) followed") }
-                    if !items.isEmpty { Text("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
-                    Spacer()
-                    if let status = model.status { Text(status) }
-                }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 7)
-            }
+                    } else {
+                        ForEach(items) { item in chapterEntry(item, list: list) }
+                    }
+                }.padding(.horizontal, 24).padding(.vertical, list ? 8 : 20)
+            }.id(model.shelf)
         }
     }
 
@@ -212,11 +215,14 @@ struct LibraryView: View {
                        caption: remaining.isEmpty ? "Completed" : "\(remaining.count) unread",
                        open: { model.selectedSeries = folder }) {
                 Label(String(chapters.count), systemImage: "square.stack.fill")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
-                    .padding(7).background(.black.opacity(0.7), in: Capsule())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .liquidGlass(in: Capsule(), tint: .black.opacity(0.48))
+                    .environment(\.colorScheme, .dark)
             }
             Button { model.open(next.id, at: remaining.isEmpty ? 0 : nil) } label: {
-                Label(next.title, systemImage: "play.fill").lineLimit(1)
+                Label(next.title, systemImage: "play.fill").font(.callout).lineLimit(1)
             }.buttonStyle(.link).help("Read \(next.title)")
         }
     }
@@ -237,13 +243,20 @@ struct LibraryView: View {
             }
             Button { model.edit(item.id) { $0.favorite.toggle() } } label: {
                 Image(systemName: item.favorite ? "heart.fill" : "heart")
-                    .foregroundStyle(item.favorite ? .pink : Color.white)
-                    .frame(width: 28, height: 28).background(.black.opacity(0.58), in: Circle())
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(item.favorite ? .pink : .white)
+                    .frame(width: 28, height: 28)
+                    .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                    .environment(\.colorScheme, .dark)
             }.buttonStyle(.plain).help(item.favorite ? "Remove from favorites" : "Favorite")
             if let removeHistory {
                 Button(action: removeHistory) {
-                    Image(systemName: "trash").foregroundStyle(.white)
-                        .frame(width: 28, height: 28).background(.black.opacity(0.58), in: Circle())
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                        .environment(\.colorScheme, .dark)
                 }.buttonStyle(.plain).help("Remove from History")
             } else if list {
                 Menu { menu(item) } label: { Image(systemName: "ellipsis.circle") }
