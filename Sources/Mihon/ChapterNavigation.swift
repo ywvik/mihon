@@ -66,17 +66,56 @@ extension LibraryModel {
         return nil
     }
 
-    func restoreReaderSource(for item: Chapter) async {
-        // A chapter opened from History may no longer have its Browse list in memory.
-        guard let key = item.onlineSeries, let link = item.chapterLink, sourceChapters(for: key) == nil,
-              !incognito, !downloadedOnly, library.preferences.downloadAhead != 0,
-              extensions.api != nil || extensions.runtime.installed,
-              let api = try? await extensions.readerClient(),
-              let manga = try? await api.storedManga(title: item.series, key: key),
-              let chapters = try? await api.chapters(manga.id, onlineFetch: false),
-              chapters.contains(where: { $0.url == link && manga.origin(for: $0) == item.origin }),
-              !Task.isCancelled, active == item.id, sourceChapters(for: key) == nil else { return }
-        readerSource = (manga, chapters)
+    func restoreReaderSource(for item: Chapter, refresh: Bool = false) async throws {
+        guard active == item.id, let key = item.sourceSeriesKey, let origin = item.origin else { return }
+        func match(_ manga: OnlineManga, _ chapters: [OnlineChapter]) -> OnlineChapter? {
+            chapters.first { chapter in
+                (item.chapterLink == nil || item.chapterLink == chapter.url) && manga.origin(for: chapter) == origin
+            }
+        }
+
+        let selected: OnlineChapter
+        if !refresh, let (manga, chapters) = sourceChapters(for: key), let saved = match(manga, chapters) {
+            selected = saved
+        } else {
+            guard !incognito, !downloadedOnly, library.preferences.downloadAhead != 0,
+                  extensions.api != nil || extensions.runtime.installed else { return }
+            let api = try await extensions.readerClient()
+            guard let manga = try await api.storedManga(title: item.series, key: key) else {
+                throw ReadingError("Open this series in Browse to reconnect its source.")
+            }
+            let chapters: [OnlineChapter]
+            let cached = refresh ? [] : try await api.chapters(manga.id, onlineFetch: false)
+            if let saved = match(manga, cached), cached.first?.url != saved.url {
+                chapters = cached
+                selected = saved
+            } else {
+                // The last cached release may have a successor on the source now.
+                chapters = try await api.chapters(manga.id)
+                guard let remote = match(manga, chapters) else {
+                    throw ReadingError("This chapter is no longer listed by the source.")
+                }
+                selected = remote
+            }
+            try Task.checkCancellation()
+            guard active == item.id else { return }
+            if library.subscriptions?[key] != nil {
+                updateSeries(manga, chapters: chapters)
+            } else {
+                if extensions.title?.seriesKey == key { extensions.chapters = chapters }
+                readerSource = (manga, chapters)
+            }
+        }
+
+        if item.onlineSeries == nil || item.chapterLink == nil {
+            edit(item.id) { chapter in
+                chapter.onlineSeries = key
+                chapter.chapterLink = selected.url
+            }
+        }
+        if refresh, case .online(let job, _) = destination(1) {
+            library.queue?.removeAll { $0.id == job.id && $0.failure != nil }
+        }
         prepareNextChapter()
     }
 
@@ -94,6 +133,24 @@ extension LibraryModel {
                   downloadTask != nil || library.queue?.contains(where: { $0.failure == nil }) != true else { return nil }
         }
         return next
+    }
+
+    var chapterEndMessage: String {
+        guard let key = current?.sourceSeriesKey else { return "No next chapter in this series" }
+        if incognito || downloadedOnly || library.preferences.downloadAhead == 0 {
+            return "No next chapter downloaded"
+        }
+        if let next = destination(1) {
+            if library.queue?.contains(where: { $0.id == next.origin && $0.failure != nil }) == true {
+                return "Next chapter download failed"
+            }
+            if downloadTask == nil && library.queue?.contains(where: { $0.failure == nil }) == true {
+                return "Downloads are paused"
+            }
+        }
+        guard let (_, chapters) = sourceChapters(for: key) else { return "Source unavailable" }
+        if chapters.first?.url == current?.chapterLink { return "You’re on the latest chapter" }
+        return "No next chapter available"
     }
 
     func continueReading(to target: URL) {

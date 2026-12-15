@@ -288,9 +288,9 @@ final class ExtensionTests: XCTestCase {
         let title = OnlineManga(id: 9, title: "Series", author: nil, description: nil, sourceId: "5", url: "/one")
         let chapter = OnlineChapter(id: 1, index: 1, name: "First", pageCount: 4, scanlator: nil, url: "/first")
         var item = Chapter(url: title.folder(in: home.url, chapter: chapter), series: title.title)
-        XCTAssertNil(item.coverSeriesKey)
+        XCTAssertNil(item.sourceSeriesKey)
         item.origin = title.origin(for: chapter)
-        let key = try XCTUnwrap(item.coverSeriesKey)
+        let key = try XCTUnwrap(item.sourceSeriesKey)
         XCTAssertNil(item.onlineSeries)
         XCTAssertEqual(key, title.seriesKey)
         let match = try await api.storedManga(title: item.series, key: key)
@@ -352,6 +352,53 @@ final class ExtensionTests: XCTestCase {
     }
 
     @MainActor
+    func testOlderDownloadRecoversItsNextChapterAndRemembersTheSource() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        try await model.extensions.reload(api)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let chapters = try await api.chapters(manga.id, onlineFetch: false)
+        let first = try XCTUnwrap(chapters.last)
+        let latest = try XCTUnwrap(chapters.first)
+        let folder = manga.folder(in: model.extensions.downloads, chapter: first)
+        var item = Chapter(url: folder, series: manga.title)
+        item.origin = manga.origin(for: first)
+        item.count = 2
+        item.page = 1
+        item.completed = true
+        model.library.add([item])
+        model.active = item.id
+        model.chapterEnd = .ready
+        model.downloadedOnly = true
+        try await model.restoreReaderSource(for: item)
+        XCTAssertNil(model.readerSource)
+        XCTAssertNil(model.automaticNextChapter)
+        model.downloadedOnly = false
+        try await model.restoreReaderSource(for: item)
+        XCTAssertEqual(model.automaticNextChapter?.origin, manga.origin(for: latest))
+        let saved = try XCTUnwrap(Library.read(model.library.backup()).chapters.first)
+        XCTAssertEqual(saved.onlineSeries, manga.seriesKey)
+        XCTAssertEqual(saved.chapterLink, first.url)
+        XCTAssertEqual(saved.page, 1)
+        XCTAssertTrue(saved.completed)
+        model.close()
+
+        let lastFolder = manga.folder(in: model.extensions.downloads, chapter: latest)
+        var last = Chapter(url: lastFolder, series: manga.title)
+        last.origin = manga.origin(for: latest)
+        model.library.add([last])
+        model.active = last.id
+        model.chapterEnd = .ready
+        try await model.restoreReaderSource(for: last)
+        XCTAssertNil(model.automaticNextChapter)
+        XCTAssertEqual(model.chapterEndMessage, "You’re on the latest chapter")
+        model.close()
+    }
+
+    @MainActor
     func testNextChapterQueuesOnceForManualAndAutomaticReading() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
@@ -377,11 +424,11 @@ final class ExtensionTests: XCTestCase {
             model.library.preferences.downloadAhead = 0
             model.go(1)
             model.chapterEnd = .ready
-            await model.restoreReaderSource(for: current)
+            try await model.restoreReaderSource(for: current)
             XCTAssertNil(model.automaticNextChapter)
             XCTAssertNil(model.library.queue)
             model.library.preferences.downloadAhead = nil
-            await model.restoreReaderSource(for: current)
+            try await model.restoreReaderSource(for: current)
             model.markLastSpread()
             model.markLastSpread()
             XCTAssertEqual(model.library.queue?.map(\.id), [manga.origin(for: second)])

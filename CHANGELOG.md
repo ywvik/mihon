@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Older downloads can now find and open the next chapter. The reader tells you when you’re on the latest chapter and lets you check again.
 - The next chapter opens automatically after the final page or the bottom of a long strip. Click the countdown to open it now, or choose Stay to keep reading.
 - Click Reload Chapter on an unavailable page or in the reader toolbar, or press ⌘R. Mihon retries missing pages without losing your place.
 - Open, search and bookmark online chapters from the reader sidebar. Going back can now download a previous chapter and open its last page.

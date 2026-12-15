@@ -155,6 +155,8 @@ private struct NextChapterCountdown: View {
     let delay: Int
     @State private var remaining = 0
     @State private var target: URL?
+    @State private var message: String?
+    @State private var attempt = 0
 
     var body: some View {
         HStack(spacing: 12) {
@@ -165,16 +167,42 @@ private struct NextChapterCountdown: View {
                 }.buttonStyle(.plain).help("Open next chapter now")
                 Button("Stay") { model.chapterEnd = .stay }
                     .controlSize(.small)
+            } else if let message {
+                Text(message).lineLimit(2)
+                if item.sourceSeriesKey != nil, !model.incognito, !model.downloadedOnly,
+                   model.library.preferences.downloadAhead != 0 {
+                    Button { attempt += 1 } label: {
+                        Label("Check again", systemImage: "arrow.clockwise")
+                    }.controlSize(.small)
+                }
+                Button { model.chapterEnd = .stay } label: {
+                    Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
+                }.buttonStyle(.plain)
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Checking for the next chapter…")
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .opacity(target == nil ? 0 : 1)
         .padding(14)
-        .task(id: delay) {
+        .task(id: attempt) {
             target = nil
-            await model.restoreReaderSource(for: item)
-            guard !Task.isCancelled, let next = model.automaticNextChapter else { return }
+            message = nil
+            do {
+                try await model.restoreReaderSource(for: item, refresh: attempt > 0)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if model.automaticNextChapter == nil {
+                    message = "Couldn’t check for new chapters"
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            guard let next = model.automaticNextChapter else {
+                message = model.chapterEndMessage
+                return
+            }
             let destination = next.origin ?? next.id
             target = destination
             for seconds in (1...delay).reversed() {
@@ -184,6 +212,7 @@ private struct NextChapterCountdown: View {
             guard !Task.isCancelled else { return }
             target = nil
             model.continueReading(to: destination)
+            if model.chapterEnd == .ready { message = model.chapterEndMessage }
         }
     }
 }

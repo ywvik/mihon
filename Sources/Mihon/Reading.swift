@@ -180,6 +180,14 @@ struct Chapter: Identifiable, Codable {
         title = url.hasDirectoryPath ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
     }
 
+    var sourceSeriesKey: String? {
+        if let onlineSeries { return onlineSeries }
+        // Older downloads only recorded the series hash in their folder path.
+        guard origin?.scheme == "mihon-source" else { return nil }
+        let key = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        return key.count == 64 && key.allSatisfy(\.isHexDigit) ? key : nil
+    }
+
     var progress: Double {
         if completed { return 1 }
         return count == 0 ? 0 : Double(page + 1) / Double(count)

@@ -229,7 +229,7 @@ struct SeriesDetail: View {
         .confirmationDialog("Stop following this series?", isPresented: $confirming) {
             Button("Stop Following", role: .destructive) {
                 model.library.subscriptions?.removeValue(forKey: entry.id)
-                if !model.library.chapters.contains(where: { $0.coverSeriesKey == entry.id }) {
+                if !model.library.chapters.contains(where: { $0.sourceSeriesKey == entry.id }) {
                     Task { await model.seriesCovers.remove(entry.manga) }
                 }
                 dismiss()

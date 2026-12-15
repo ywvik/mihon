@@ -105,16 +105,6 @@ struct CoverArtwork: View {
     }
 }
 
-extension Chapter {
-    var coverSeriesKey: String? {
-        if let onlineSeries { return onlineSeries }
-        // Older downloads only recorded the series hash in their folder path.
-        guard origin?.scheme == "mihon-source" else { return nil }
-        let key = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
-        return key.count == 64 && key.allSatisfy(\.isHexDigit) ? key : nil
-    }
-}
-
 struct MangaCover: View {
     let model: LibraryModel
     private let item: Chapter?
@@ -125,7 +115,7 @@ struct MangaCover: View {
     init(model: LibraryModel, item: Chapter, chapterPreview: Bool = false) {
         self.model = model
         self.item = item
-        key = chapterPreview ? nil : item.coverSeriesKey
+        key = chapterPreview ? nil : item.sourceSeriesKey
         manga = key.flatMap { model.library.subscriptions?[$0]?.manga }
     }
 
@@ -134,7 +124,7 @@ struct MangaCover: View {
         self.manga = manga
         let seriesKey = manga.seriesKey
         key = seriesKey
-        item = model.library.chapters.first { $0.coverSeriesKey == seriesKey }
+        item = model.library.chapters.first { $0.sourceSeriesKey == seriesKey }
     }
 
     var body: some View {
