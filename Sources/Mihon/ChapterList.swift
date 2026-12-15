@@ -23,12 +23,13 @@ struct ChapterList: View {
     @State private var pendingDownloads = [OnlineChapter]()
     @State private var nothingToDownload = false
     @State private var confirmBatch = false
-    @FocusState private var searchFocused: Bool
 
     private var isFollowed: Bool { model.library.subscriptions?[manga.seriesKey] != nil }
+    private var splitLayout: Bool { model.library.displayOptions.interfaceStyle == .floatingDock }
 
     var body: some View {
         let local = model.library.chaptersByOrigin
+        let onDisk = Set(local.values.filter { FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
         let queued = Set((model.library.queue ?? []).map(\.id))
         let groups = Set(chapters.compactMap(\.scanlator)).filter { !$0.isEmpty }.sorted()
         let stars = model.library.starredChapters ?? []
@@ -38,59 +39,34 @@ struct ChapterList: View {
                                         local: local, completed: completed, stars: stars)
         let ordered = options.ordered(filtered)
         let batch = selection.isEmpty ? filtered : filtered.filter { selection.contains($0.id) }
-        let resume = nextReadable(local: local, completed: completed, queued: queued)
+        let resume = nextReadable(local: local, onDisk: onDisk, completed: completed, queued: queued)
 
         VStack(spacing: 0) {
             topBar(options: options, groups: groups, filtered: filtered, batch: batch)
             Divider()
-            ScrollView {
-                VStack(spacing: 0) {
-                    header
-                    chapterSectionBar(filteredCount: filtered.count, options: options)
-                    Divider()
-                    if filtered.isEmpty {
-                        emptyState
-                            .frame(minHeight: 220)
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(ordered) { chapter in
-                                let origin = manga.origin(for: chapter)
-                                let saved = local[origin]
-                                let isRead = saved?.completed ?? completed.contains(origin)
-                                let isStarred = stars.contains(origin)
-                                let isStreaming = saved != nil && model.stream?.chapter.id == saved?.id
-                                ChapterRowView(
-                                    model: model,
-                                    manga: manga,
-                                    item: chapter,
-                                    origin: origin,
-                                    saved: saved,
-                                    queued: queued.contains(origin),
-                                    streaming: isStreaming,
-                                    read: isRead,
-                                    starred: isStarred,
-                                    selecting: selecting,
-                                    selected: selection.contains(chapter.id),
-                                    options: options,
-                                    open: { openChapter(chapter, saved: saved, queued: queued.contains(origin)) },
-                                    toggleSelect: { toggleSelection(chapter.id) },
-                                    startSelecting: {
-                                        selecting = true
-                                        selection.insert(chapter.id)
-                                    },
-                                    toggleBookmark: { model.library.toggleChapterBookmark(origin) },
-                                    toggleRead: { mark([chapter], read: !isRead) },
-                                    markPreviousRead: {
-                                        if let position = chapters.firstIndex(where: { $0.id == chapter.id }) {
-                                            mark(Array(chapters.dropFirst(position + 1)), read: true)
-                                        }
-                                    },
-                                    download: { model.enqueue(manga, chapters: [chapter]) }
-                                )
-                                Divider().padding(.leading, 16)
-                            }
+            Group {
+                if splitLayout {
+                    HStack(spacing: 0) {
+                        ScrollView { mangaHeader(compact: true) }
+                            .frame(width: 256)
+                            .background(.quaternary.opacity(0.14))
+                        Divider()
+                        VStack(spacing: 0) {
+                            chapterSectionBar(filteredCount: filtered.count, options: options)
+                            Divider()
+                            chapterRows(ordered: ordered, local: local, onDisk: onDisk, queued: queued,
+                                        completed: completed, stars: stars, options: options)
                         }
-                        .padding(.bottom, 72)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            mangaHeader(compact: false)
+                            chapterSectionBar(filteredCount: filtered.count, options: options)
+                            Divider()
+                            chapterRowsList(ordered: ordered, local: local, onDisk: onDisk, queued: queued,
+                                            completed: completed, stars: stars, options: options)
+                        }
                     }
                 }
             }
@@ -103,334 +79,227 @@ struct ChapterList: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if !selecting, let resume {
-                    Button(action: resume.action) {
-                        Label(resume.label, systemImage: "play.fill")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .liquidGlass(in: Capsule(), interactive: true, tint: .accentColor)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(resume.disabled)
-                    .help(resume.help)
-                    .padding(18)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    FloatingResumeButton(label: resume.label, help: resume.help, disabled: resume.disabled, action: resume.action)
+                        .padding(18)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: selecting)
             .animation(.snappy(duration: 0.2), value: selection.isEmpty)
         }
         .onChange(of: filtered.map(\.id)) { selection.formIntersection(filtered.map(\.id)) }
-        .confirmationDialog(downloadPrompt, isPresented: $confirmBatch, titleVisibility: .visible) {
-            Button("Download") { queue(pendingDownloads) }
+        .confirmationDialog(pendingDownloads.count == 1 ? "Download this chapter?" : "Download \(pendingDownloads.count) chapters?",
+                            isPresented: $confirmBatch, titleVisibility: .visible) {
+            Button("Download") { model.enqueue(manga, chapters: pendingDownloads); exitSelection() }
         } message: { Text("Chapters will download in reading order.") }
         .alert("Nothing to Download", isPresented: $nothingToDownload) {
             Button("OK") {}
-        } message: {
-            Text("No matching chapters need downloading. Check your filters and selection.")
+        } message: { Text("No matching chapters need downloading. Check your filters and selection.") }
+    }
+
+    private func chapterRows(ordered: [OnlineChapter], local: [URL: Chapter], onDisk: Set<URL>,
+                             queued: Set<URL>, completed: Set<URL>, stars: Set<URL>,
+                             options: ChapterOptions) -> some View {
+        ScrollView {
+            chapterRowsList(ordered: ordered, local: local, onDisk: onDisk, queued: queued,
+                            completed: completed, stars: stars, options: options)
         }
     }
 
-    private func topBar(options: ChapterOptions, groups: [String],
-                        filtered: [OnlineChapter], batch: [OnlineChapter]) -> some View {
+    @ViewBuilder
+    private func chapterRowsList(ordered: [OnlineChapter], local: [URL: Chapter], onDisk: Set<URL>,
+                                 queued: Set<URL>, completed: Set<URL>, stars: Set<URL>,
+                                 options: ChapterOptions) -> some View {
+        if ordered.isEmpty {
+            emptyState.frame(minHeight: 220)
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(ordered) { chapter in
+                    let origin = manga.origin(for: chapter)
+                    let saved = local[origin]
+                    let savedExists = saved.map { onDisk.contains($0.id) } ?? false
+                    let isRead = saved?.completed ?? completed.contains(origin)
+                    ChapterRowView(
+                        model: model, manga: manga, item: chapter, saved: saved, savedOnDisk: savedExists,
+                        queued: queued.contains(origin),
+                        streaming: saved != nil && model.stream?.chapter.id == saved?.id,
+                        read: isRead, starred: stars.contains(origin),
+                        selecting: selecting, selected: selection.contains(chapter.id), options: options,
+                        open: { openChapter(chapter, saved: savedExists ? saved : nil, queued: queued.contains(origin)) },
+                        toggleSelect: { if !selection.insert(chapter.id).inserted { selection.remove(chapter.id) } },
+                        startSelecting: { selecting = true; selection.insert(chapter.id) },
+                        toggleBookmark: { model.library.toggleChapterBookmark(origin) },
+                        toggleRead: { mark([chapter], read: !isRead) },
+                        markPreviousRead: {
+                            if let pos = chapters.firstIndex(where: { $0.id == chapter.id }) {
+                                mark(Array(chapters.dropFirst(pos + 1)), read: true)
+                            }
+                        },
+                        download: { model.enqueue(manga, chapters: [chapter]) }
+                    )
+                    Divider().padding(.leading, 16)
+                }
+            }
+            .padding(.bottom, 72)
+        }
+    }
+
+    private func topBar(options: ChapterOptions, groups: [String], filtered: [OnlineChapter], batch: [OnlineChapter]) -> some View {
         HStack(spacing: 10) {
             if selecting {
-                Button { exitSelection() } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Cancel selection")
-                Text(selection.isEmpty ? "Select chapters" : "\(selection.count) selected")
-                    .font(.headline)
+                Button { exitSelection() } label: { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Circle()) }
+                    .buttonStyle(.plain).help("Cancel selection")
+                Text(selection.isEmpty ? "Select chapters" : "\(selection.count) selected").font(.headline)
                 Spacer()
-                Button("Select All") { selection = Set(filtered.map(\.id)) }
-                    .buttonStyle(.borderless)
-                    .disabled(filtered.isEmpty)
-                Button("Invert") { selection = Set(filtered.map(\.id)).subtracting(selection) }
-                    .buttonStyle(.borderless)
-                    .disabled(filtered.isEmpty)
-                Button("Done") { exitSelection() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                Button("Select All") { selection = Set(filtered.map(\.id)) }.buttonStyle(.borderless).disabled(filtered.isEmpty)
+                Button("Invert") { selection = Set(filtered.map(\.id)).subtracting(selection) }.buttonStyle(.borderless).disabled(filtered.isEmpty)
+                Button("Done") { exitSelection() }.buttonStyle(.borderedProminent).controlSize(.small)
             } else {
                 if let onBack {
-                    Button(action: onBack) {
-                        Label(backLabel ?? "Back", systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.borderless)
-                    .keyboardShortcut("[")
+                    Button(action: onBack) { Label(backLabel ?? "Back", systemImage: "chevron.left") }
+                        .buttonStyle(.borderless).keyboardShortcut("[")
                 }
                 Spacer()
-                if model.extensions.busy {
-                    ProgressView().controlSize(.small)
-                }
-                if manga.id >= 0 {
-                    downloadMenu(batch)
-                }
+                if model.extensions.busy { ProgressView().controlSize(.small) }
+                if manga.id >= 0 { downloadMenu(batch) }
                 Button { settings = true } label: {
-                    Image(systemName: options.hasFilters
-                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Image(systemName: options.hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .foregroundStyle(options.hasFilters ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
+                        .frame(width: 26, height: 26).contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .help("Filter, sort and display chapters")
+                .buttonStyle(.plain).help("Filter, sort and display chapters")
                 .popover(isPresented: $settings, arrowEdge: .bottom) {
                     ChapterSettings(model: model, series: manga.seriesKey, groups: groups)
                 }
                 Menu {
-                    if let onRefresh {
-                        Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh)
-                            .disabled(model.extensions.busy)
-                    }
-                    Button("Select Chapters", systemImage: "checkmark.circle") { selecting = true }
-                        .disabled(filtered.isEmpty)
-                    if let onOpenWeb {
-                        Button("Open in WebView", systemImage: "globe", action: onOpenWeb)
-                    }
+                    if let onRefresh { Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh).disabled(model.extensions.busy) }
+                    Button("Select Chapters", systemImage: "checkmark.circle") { selecting = true }.disabled(filtered.isEmpty)
+                    if let onOpenWeb { Button("Open in WebView", systemImage: "globe", action: onOpenWeb) }
                     Divider()
                     Button("Copy Title", systemImage: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(manga.title, forType: .string)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More options")
-                if let onDone {
-                    Button("Done", action: onDone)
-                        .keyboardShortcut(.cancelAction)
-                        .controlSize(.small)
-                }
+                } label: { Image(systemName: "ellipsis.circle").frame(width: 26, height: 26).contentShape(Circle()) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More options")
+                if let onDone { Button("Done", action: onDone).keyboardShortcut(.cancelAction).controlSize(.small) }
             }
         }
         .padding(.horizontal, 16)
         .frame(height: 40)
     }
 
-    private var header: some View {
-        let backdrop = model.seriesCovers.cached(manga.seriesKey)
+    private func mangaHeader(compact: Bool) -> some View {
         let author = manga.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let artist = manga.artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let description = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let genres = (manga.genre ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 
         return ZStack(alignment: .top) {
-            if let backdrop {
-                Image(decorative: backdrop, scale: 1)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(height: 180)
-                    .blur(radius: 22)
-                    .opacity(0.22)
-                    .clipped()
-                    .mask(LinearGradient(colors: [.black, .black.opacity(0.5), .clear],
-                                         startPoint: .top, endPoint: .bottom))
-                    .allowsHitTesting(false)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 14) {
-                    MangaCover(model: model, manga: manga)
-                        .frame(width: 84)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(manga.title)
-                            .font(.title3.bold())
-                            .lineLimit(2)
-                            .textSelection(.enabled)
-                        if !author.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "person")
-                                    .font(.caption)
-                                Text(author)
-                                    .font(.callout)
-                                    .lineLimit(1)
-                                if !artist.isEmpty && artist != author {
-                                    Text("·")
-                                    Image(systemName: "paintbrush")
-                                        .font(.caption)
-                                    Text(artist)
-                                        .font(.callout)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .foregroundStyle(.secondary)
-                        }
-                        if manga.statusLabel != nil || !sourceName.isEmpty {
-                            HStack(spacing: 5) {
-                                if let status = manga.statusLabel {
-                                    Image(systemName: manga.statusSymbol)
-                                        .font(.caption)
-                                    Text(status)
-                                    if !sourceName.isEmpty { Text("·") }
-                                }
-                                if !sourceName.isEmpty {
-                                    Text(sourceName)
-                                }
-                            }
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        }
+            CoverBackdrop(image: model.seriesCovers.cached(manga.seriesKey))
+            VStack(alignment: compact ? .center : .leading, spacing: 10) {
+                if compact {
+                    MangaCover(model: model, manga: manga).frame(width: 112)
+                    titleBlock(author: author, artist: artist, centered: true)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) { actionButtons }
+                } else {
+                    HStack(alignment: .center, spacing: 14) {
+                        MangaCover(model: model, manga: manga).frame(width: 84)
+                        titleBlock(author: author, artist: artist, centered: false)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 4) { actionButtons }
                 }
-
-                actionRow
-
-                if !description.isEmpty || !genres.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !description.isEmpty {
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) { expandedDescription.toggle() }
-                            } label: {
-                                HStack(alignment: .bottom, spacing: 6) {
-                                    Text(description)
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(expandedDescription ? nil : 2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(systemName: expandedDescription ? "chevron.up" : "chevron.down")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if !genres.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(genres, id: \.self) { tag in
-                                        Button {
-                                            onTagSearch?(tag)
-                                        } label: {
-                                            Text(tag)
-                                                .font(.caption)
-                                                .padding(.horizontal, 9)
-                                                .padding(.vertical, 3)
-                                                .background(.quaternary.opacity(0.6), in: Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(onTagSearch == nil)
-                                    }
-                                }
+                if !description.isEmpty {
+                    Button { withAnimation(.snappy(duration: 0.2)) { expandedDescription.toggle() } } label: {
+                        HStack(alignment: .bottom, spacing: 6) {
+                            Text(description).font(.callout).foregroundStyle(.secondary)
+                                .lineLimit(expandedDescription ? nil : (compact ? 4 : 2))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: expandedDescription ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                if !genres.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(genres, id: \.self) { tag in
+                                Button { onTagSearch?(tag) } label: {
+                                    Text(tag).font(.caption).padding(.horizontal, 9).padding(.vertical, 3)
+                                        .background(.quaternary.opacity(0.6), in: Capsule())
+                                }.buttonStyle(.plain).disabled(onTagSearch == nil)
                             }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         }
     }
 
-    private var actionRow: some View {
-        HStack(spacing: 4) {
-            if let onFollow {
-                MangaHeaderAction(
-                    title: isFollowed ? "In library" : "Add to library",
-                    symbol: isFollowed ? "heart.fill" : "heart",
-                    active: isFollowed,
-                    disabled: false,
-                    action: onFollow
-                )
+    private func titleBlock(author: String, artist: String, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 4) {
+            Text(manga.title).font(.title3.bold()).lineLimit(2)
+                .multilineTextAlignment(centered ? .center : .leading).textSelection(.enabled)
+            if !author.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "person").font(.caption)
+                    Text(author).font(.callout).lineLimit(1)
+                    if !artist.isEmpty && artist != author {
+                        Text("·")
+                        Image(systemName: "paintbrush").font(.caption)
+                        Text(artist).font(.callout).lineLimit(1)
+                    }
+                }.foregroundStyle(.secondary)
             }
-            if let onTracking, manga.id >= 0 {
-                MangaHeaderAction(
-                    title: "Tracking",
-                    symbol: "arrow.triangle.2.circlepath",
-                    active: false,
-                    disabled: model.extensions.busy,
-                    action: onTracking
-                )
+            if manga.statusLabel != nil || !sourceName.isEmpty {
+                HStack(spacing: 5) {
+                    if let status = manga.statusLabel {
+                        Image(systemName: manga.statusSymbol).font(.caption)
+                        Text(status)
+                        if !sourceName.isEmpty { Text("·") }
+                    }
+                    if !sourceName.isEmpty { Text(sourceName) }
+                }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let onOpenWeb {
-                MangaHeaderAction(
-                    title: "WebView",
-                    symbol: "globe",
-                    active: false,
-                    disabled: false,
-                    action: onOpenWeb
-                )
-            }
-            if let onRefresh {
-                MangaHeaderAction(
-                    title: "Refresh",
-                    symbol: "arrow.clockwise",
-                    active: false,
-                    disabled: model.extensions.busy,
-                    action: onRefresh
-                )
-            }
+        }.frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let onFollow {
+            HeaderActionTile(title: isFollowed ? "In library" : "Add to library",
+                             symbol: isFollowed ? "heart.fill" : "heart", active: isFollowed, action: onFollow)
+        }
+        if let onTracking, manga.id >= 0 {
+            HeaderActionTile(title: "Tracking", symbol: "arrow.triangle.2.circlepath",
+                             disabled: model.extensions.busy, action: onTracking)
+        }
+        if let onOpenWeb { HeaderActionTile(title: "WebView", symbol: "globe", action: onOpenWeb) }
+        if let onRefresh {
+            HeaderActionTile(title: "Refresh", symbol: "arrow.clockwise", disabled: model.extensions.busy, action: onRefresh)
         }
     }
 
     private func chapterSectionBar(filteredCount: Int, options: ChapterOptions) -> some View {
-        let countText: String = if options.hasFilters || !query.isEmpty {
-            "\(filteredCount) of \(chapters.count) " + (chapters.count == 1 ? "chapter" : "chapters")
-        } else {
-            chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters"
-        }
+        let countText = (options.hasFilters || !query.isEmpty)
+            ? "\(filteredCount) of \(chapters.count) " + (chapters.count == 1 ? "chapter" : "chapters")
+            : (chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters")
         return HStack(spacing: 8) {
-            Text(countText)
-                .font(.subheadline.weight(.semibold))
+            Text(countText).font(.subheadline.weight(.semibold))
             Spacer()
-            if searching || !query.isEmpty {
-                HStack(spacing: 4) {
-                    TextField("Search chapters", text: $query)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .frame(width: 180)
-                        .focused($searchFocused)
-                    Button {
-                        query = ""
-                        searching = false
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close search")
-                }
-            } else {
-                Button {
-                    searching = true
-                    searchFocused = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Search chapters")
-            }
+            CompactSearchField(placeholder: "Search chapters", text: $query, active: $searching)
             if options.hasFilters {
-                Button("Clear Filters", action: clearFilters)
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+                Button("Clear Filters", action: clearFilters).buttonStyle(.borderless).font(.caption)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 16).padding(.vertical, 7)
     }
 
     private var emptyState: some View {
         Group {
-            if model.extensions.busy {
-                ProgressView()
-            } else if chapters.isEmpty {
+            if model.extensions.busy { ProgressView() }
+            else if chapters.isEmpty {
                 ContentUnavailableView {
                     Label("No chapters available", systemImage: "book.closed")
                 } actions: {
@@ -443,109 +312,55 @@ struct ChapterList: View {
             } else {
                 ContentUnavailableView {
                     Label("No matching chapters", systemImage: "magnifyingglass")
-                } actions: { Button("Clear Filters") { clearFilters() } }
+                } actions: { Button("Clear Filters", action: clearFilters) }
             }
-        }
-        .frame(maxWidth: .infinity)
+        }.frame(maxWidth: .infinity)
     }
 
     private func selectionBar(batch: [OnlineChapter], stars: Set<URL>) -> some View {
         HStack(spacing: 6) {
-            selectionBarButton("Bookmark", symbol: "bookmark.fill") {
-                model.library.starredChapters = stars.union(batch.map(manga.origin))
-                exitSelection()
-            }
-            selectionBarButton("Remove Bookmarks", symbol: "bookmark.slash") {
-                model.library.starredChapters = stars.subtracting(batch.map(manga.origin))
-                exitSelection()
-            }
+            selectionIcon("Bookmark", "bookmark.fill") { model.library.starredChapters = stars.union(batch.map(manga.origin)); exitSelection() }
+            selectionIcon("Remove Bookmarks", "bookmark.slash") { model.library.starredChapters = stars.subtracting(batch.map(manga.origin)); exitSelection() }
             Divider().frame(height: 16)
-            selectionBarButton("Mark Read", symbol: "checkmark") {
-                mark(batch, read: true)
-            }
-            selectionBarButton("Mark Unread", symbol: "eye.slash") {
-                mark(batch, read: false)
-            }
+            selectionIcon("Mark Read", "checkmark") { mark(batch, read: true) }
+            selectionIcon("Mark Unread", "eye.slash") { mark(batch, read: false) }
             if manga.id >= 0 {
                 Divider().frame(height: 16)
-                selectionBarButton("Download", symbol: "arrow.down.circle") {
-                    request(.all, from: batch)
-                }
+                selectionIcon("Download", "arrow.down.circle") { request(.all, from: batch) }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .liquidGlass(in: Capsule())
-        .contentShape(Capsule())
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .liquidGlass(in: Capsule()).contentShape(Capsule())
     }
 
-    private func selectionBarButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .frame(width: 30, height: 28)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
-    }
-
-    private var downloadPrompt: String {
-        pendingDownloads.count == 1 ? "Download this chapter?" : "Download \(pendingDownloads.count) chapters?"
+    private func selectionIcon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 30, height: 28).contentShape(Circle()) }
+            .buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
 
     private func downloadMenu(_ batch: [OnlineChapter]) -> some View {
         Menu {
             Button("Next Unread Chapter") { request(.unread(1), from: batch) }
-            ForEach([5, 10, 25], id: \.self) { limit in
-                Button("Next \(limit) Unread Chapters…") { request(.unread(limit), from: batch) }
-            }
+            ForEach([5, 10, 25], id: \.self) { n in Button("Next \(n) Unread Chapters…") { request(.unread(n), from: batch) } }
             Divider()
             Button("Unread Chapters…") { request(.unread(nil), from: batch) }
             Button("Bookmarked Chapters…") { request(.bookmarked, from: batch) }
-            Button(selection.isEmpty ? "All Shown Chapters…" : "Selected Chapters…") {
-                request(.all, from: batch)
-            }
-        } label: {
-            Image(systemName: "arrow.down.circle")
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(batch.isEmpty)
-        .help("Download chapters")
+            Button(selection.isEmpty ? "All Shown Chapters…" : "Selected Chapters…") { request(.all, from: batch) }
+        } label: { Image(systemName: "arrow.down.circle").frame(width: 26, height: 26).contentShape(Circle()) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(batch.isEmpty).help("Download chapters")
     }
 
     private func request(_ choice: ChapterDownload, from batch: [OnlineChapter]) {
         let candidates = model.downloadCandidates(manga, chapters: batch, choice: choice)
-        if candidates.isEmpty {
-            nothingToDownload = true
-        } else if case .unread(1) = choice {
-            queue(candidates)
-        } else {
-            pendingDownloads = candidates
-            confirmBatch = true
-        }
+        if candidates.isEmpty { nothingToDownload = true }
+        else if case .unread(1) = choice { model.enqueue(manga, chapters: candidates); exitSelection() }
+        else { pendingDownloads = candidates; confirmBatch = true }
     }
 
-    private func queue(_ items: [OnlineChapter]) {
-        model.enqueue(manga, chapters: items)
-        exitSelection()
-    }
-
-    private func toggleSelection(_ id: Int) {
-        if !selection.insert(id).inserted { selection.remove(id) }
-    }
-
-    private func exitSelection() {
-        selection.removeAll()
-        selecting = false
-    }
+    private func exitSelection() { selection.removeAll(); selecting = false }
 
     private func openChapter(_ item: OnlineChapter, saved: Chapter?, queued: Bool) {
-        if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
+        if let saved {
             model.seriesDetail = nil
             model.open(saved.id)
         } else if manga.id >= 0 && !model.extensions.busy && !queued {
@@ -560,32 +375,28 @@ struct ChapterList: View {
         let action: () -> Void
     }
 
-    private func nextReadable(local: [URL: Chapter], completed: Set<URL>, queued: Set<URL>) -> ResumeTarget? {
+    private func nextReadable(local: [URL: Chapter], onDisk: Set<URL>, completed: Set<URL>, queued: Set<URL>) -> ResumeTarget? {
         guard !chapters.isEmpty else { return nil }
         let key = manga.seriesKey
         let options = model.library.readerOptions(for: key)
         let eligible = options.filtered(chapters, query: "", manga: manga, local: local,
                                         completed: completed, stars: model.library.starredChapters ?? [])
         let links = Set(eligible.map(\.url))
-        let latest = local.values.filter { item in
-            item.onlineSeries == key && item.opened != nil && !item.completed
-                && links.contains(item.chapterLink ?? "")
-        }.max { ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast) }
-        if let latest, FileManager.default.fileExists(atPath: latest.url.path) {
+        if let latest = local.values.filter({ $0.onlineSeries == key && $0.opened != nil && !$0.completed && links.contains($0.chapterLink ?? "") })
+            .max(by: { ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast) }), onDisk.contains(latest.id) {
             return ResumeTarget(label: "Resume", help: "Resume \(latest.title)", disabled: false) {
-                model.seriesDetail = nil
-                model.open(latest.id)
+                model.seriesDetail = nil; model.open(latest.id)
             }
         }
-        guard let next = options.readingOrder(eligible).first(where: { chapter in
-            let origin = manga.origin(for: chapter)
+        guard let next = options.readingOrder(eligible).first(where: { ch in
+            let origin = manga.origin(for: ch)
             return !(local[origin]?.completed ?? completed.contains(origin))
         }) else { return nil }
         let origin = manga.origin(for: next)
-        let saved = local[origin].flatMap { FileManager.default.fileExists(atPath: $0.url.path) ? $0 : nil }
+        let saved = local[origin].flatMap { onDisk.contains($0.id) ? $0 : nil }
         guard saved != nil || manga.id >= 0 else { return nil }
-        let hasRead = eligible.contains { chapter in
-            let itemOrigin = manga.origin(for: chapter)
+        let hasRead = eligible.contains { ch in
+            let itemOrigin = manga.origin(for: ch)
             return local[itemOrigin]?.completed == true || completed.contains(itemOrigin)
         }
         return ResumeTarget(
@@ -593,18 +404,13 @@ struct ChapterList: View {
             help: "\(hasRead ? "Resume" : "Start") \(next.name)",
             disabled: saved == nil && (model.extensions.busy || queued.contains(origin))
         ) {
-            if let saved {
-                model.seriesDetail = nil
-                model.open(saved.id)
-            } else {
-                model.extensions.read(next, manga: manga, in: model)
-            }
+            if let saved { model.seriesDetail = nil; model.open(saved.id) }
+            else { model.extensions.read(next, manga: manga, in: model) }
         }
     }
 
     private func clearFilters() {
-        query = ""
-        searching = false
+        query = ""; searching = false
         var options = model.library.options(for: manga.seriesKey)
         guard options.hasFilters else { return }
         options.clearFilters()
@@ -617,44 +423,12 @@ struct ChapterList: View {
     }
 }
 
-private struct MangaHeaderAction: View {
-    let title: String
-    let symbol: String
-    let active: Bool
-    let disabled: Bool
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .medium))
-                Text(title)
-                    .font(.caption)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovered ? Color.primary.opacity(0.06) : .clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { hovered = $0 }
-    }
-}
-
 private struct ChapterRowView: View {
     let model: LibraryModel
     let manga: OnlineManga
     let item: OnlineChapter
-    let origin: URL
     let saved: Chapter?
+    let savedOnDisk: Bool
     let queued: Bool
     let streaming: Bool
     let read: Bool
@@ -671,21 +445,11 @@ private struct ChapterRowView: View {
     let download: () -> Void
     @State private var hovered = false
 
-    private var savedOnDisk: Bool {
-        saved.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
-    }
-
     private var subtitle: String {
         var parts = [String]()
-        if options.showDates, let date = item.uploaded {
-            parts.append(date.formatted(date: .abbreviated, time: .omitted))
-        }
-        if let saved, !saved.completed, saved.page > 0, saved.page < saved.count {
-            parts.append("Page \(saved.page + 1)")
-        }
-        if options.showGroups, let group = item.scanlator, !group.isEmpty {
-            parts.append(group)
-        }
+        if options.showDates, let date = item.uploaded { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+        if let saved, !saved.completed, saved.page > 0, saved.page < saved.count { parts.append("Page \(saved.page + 1)") }
+        if options.showGroups, let group = item.scanlator, !group.isEmpty { parts.append(group) }
         return parts.joined(separator: " · ")
     }
 
@@ -703,103 +467,39 @@ private struct ChapterRowView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
-                            if starred {
-                                Image(systemName: "bookmark.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tint)
-                            }
-                            Text(item.title(numberOnly: options.numberOnly))
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                                .foregroundStyle(read ? .secondary : .primary)
+                            if starred { Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(.tint) }
+                            Text(item.title(numberOnly: options.numberOnly)).font(.subheadline.weight(.medium))
+                                .lineLimit(1).foregroundStyle(read ? .secondary : .primary)
                         }
                         if streaming {
-                            Text(model.extensions.work ?? "Downloading…")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(model.extensions.work ?? "Downloading…").font(.caption).foregroundStyle(.secondary)
                         } else if let missing = saved?.missingPages {
-                            Text("\(missing) unavailable")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
+                            Text("\(missing) unavailable").font(.caption).foregroundStyle(.orange)
                         } else if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(read ? .tertiary : .secondary)
-                                .lineLimit(1)
+                            Text(subtitle).font(.caption).foregroundStyle(read ? .tertiary : .secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(item.name)
+                .padding(.vertical, 8).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(item.name)
 
-            downloadIndicator
+            DownloadStatusIcon(streaming: streaming, queued: queued, downloaded: savedOnDisk,
+                               hasMissing: saved?.missingPages != nil, canDownload: manga.id >= 0, onDownload: download)
         }
         .padding(.horizontal, 16)
-        .background(
-            selected ? Color.accentColor.opacity(0.14) :
-                hovered ? Color.primary.opacity(0.045) : .clear
-        )
+        .background(selected ? Color.accentColor.opacity(0.14) : hovered ? Color.primary.opacity(0.045) : .clear)
         .onHover { hovered = $0 }
         .contextMenu {
             Button(savedOnDisk ? (saved?.opened == nil ? "Read Offline" : "Resume") : "Read", action: open)
-            if savedOnDisk && saved?.missingPages != nil && !streaming {
-                Button("Retry Download", action: download)
-            } else if !savedOnDisk && !queued && manga.id >= 0 {
-                Button("Download", action: download)
-            }
+            if savedOnDisk && saved?.missingPages != nil && !streaming { Button("Retry Download", action: download) }
+            else if !savedOnDisk && !queued && manga.id >= 0 { Button("Download", action: download) }
             Divider()
             Button(starred ? "Remove Bookmark" : "Bookmark", action: toggleBookmark)
             Button(read ? "Mark as Unread" : "Mark as Read", action: toggleRead)
             Button("Mark Previous Chapters as Read", action: markPreviousRead)
             Divider()
             Button(selected ? "Deselect" : "Select", action: selecting ? toggleSelect : startSelecting)
-        }
-    }
-
-    @ViewBuilder
-    private var downloadIndicator: some View {
-        if streaming {
-            ProgressView()
-                .controlSize(.small)
-                .frame(width: 28, height: 28)
-        } else if queued {
-            Image(systemName: "clock")
-                .font(.system(size: 15))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .help("Queued for download")
-        } else if savedOnDisk {
-            if saved?.missingPages != nil {
-                Button(action: download) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.orange)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Retry missing pages")
-            } else {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .help("Downloaded")
-            }
-        } else if manga.id >= 0 {
-            Button(action: download) {
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Download chapter")
         }
     }
 }

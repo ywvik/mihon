@@ -351,10 +351,46 @@ final class ChapterOptionsTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(150))
         }
 
+        func ringFrames() -> [NSRect] {
+            findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        }
+
         // Click the compact grid manga card -> opens inline inside the main window!
-        let frames: [NSRect] = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let frames = ringFrames()
         let card = try XCTUnwrap(frames.first { $0.width >= 120 && $0.height >= 160 && $0.minX > 180 })
         try await click(NSPoint(x: card.midX, y: card.midY))
         XCTAssertEqual(model.selectedFollowedKey, followed.id)
+
+        // Switch live across all three interface styles (Floating Glass, Floating Dock, Studio 3-Pane).
+        model.selectedFollowedKey = nil
+        model.library.displayOptions.interfaceStyle = .floatingDock
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(160))
+
+        // Click a shelf button inside the Floating Dock (near the bottom of the window).
+        let dockButtons = ringFrames()
+            .filter { $0.minY < 90 && $0.height >= 24 && $0.height <= 46 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertGreaterThanOrEqual(dockButtons.count, 3)
+        try await click(NSPoint(x: dockButtons[1].midX, y: dockButtons[1].midY))
+        XCTAssertNotEqual(model.shelf, .library)
+
+        // Switch to Studio 3-Pane and click the top icon rail button to return to Library.
+        model.library.displayOptions.interfaceStyle = .studio
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(160))
+        let railButtons = ringFrames()
+            .filter { $0.maxX <= 56 && $0.width >= 28 && $0.height >= 28 }
+            .sorted { $0.maxY > $1.maxY }
+        XCTAssertGreaterThanOrEqual(railButtons.count, 3)
+        try await click(NSPoint(x: railButtons[0].midX, y: railButtons[0].midY))
+        XCTAssertEqual(model.shelf, .library)
+
+        // Verify InterfaceStyle persistence and legacy decoding fallback.
+        let restored = try Library.read(model.library.backup())
+        XCTAssertEqual(restored.displayOptions.interfaceStyle, .studio)
+        let legacyJSON = Data("{\"sort\":\"Alphabetically\",\"ascending\":true}".utf8)
+        let legacyDecoded = try JSONDecoder().decode(LibraryDisplayOptions.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.interfaceStyle, .floatingGlass)
     }
 }

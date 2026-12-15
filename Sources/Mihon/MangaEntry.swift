@@ -33,97 +33,83 @@ struct MangaEntry<Controls: View>: View {
     var body: some View {
         switch effectiveMode {
         case .list:
-            HStack(spacing: 12) {
-                Button(action: open) {
-                    HStack(spacing: 12) {
-                        artwork.frame(width: 50)
-                        details
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                if !badges.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(badges) { badge in
-                            badgePill(badge)
-                        }
-                    }
-                }
-                HStack(spacing: 4) { controls() }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.16) : hovered ? Color.primary.opacity(0.05) : .clear)
-            )
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
-                }
-            }
-            .onHover { hovered = $0 }
-
-        case .compactGrid:
-            ZStack(alignment: .topTrailing) {
-                Button(action: open) {
-                    artwork
-                        .overlay(alignment: .bottomLeading) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(2)
-                                    .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.bottom, 8)
-                            .padding(.top, 26)
-                            .background(
-                                LinearGradient(colors: [.clear, .black.opacity(0.78)],
-                                               startPoint: .top, endPoint: .bottom)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .allowsHitTesting(false)
-                        }
-                        .scaleEffect(hovered ? 1.015 : 1)
-                        .animation(.snappy(duration: 0.18), value: hovered)
-                }.buttonStyle(.plain)
-                badgeOverlay
-                gridControlsOverlay
-            }
-            .overlay(selectionRing)
-            .onHover { hovered = $0 }
-
-        case .coverOnlyGrid:
-            ZStack(alignment: .topTrailing) {
-                Button(action: open) {
-                    artwork
-                        .scaleEffect(hovered ? 1.015 : 1)
-                        .animation(.snappy(duration: 0.18), value: hovered)
-                }.buttonStyle(.plain).help(title)
-                badgeOverlay
-                gridControlsOverlay
-            }
-            .overlay(selectionRing)
-            .onHover { hovered = $0 }
-
+            listRow
         case .comfortableGrid:
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    Button(action: open) {
-                        artwork
-                            .scaleEffect(hovered ? 1.015 : 1)
-                            .animation(.snappy(duration: 0.18), value: hovered)
-                    }.buttonStyle(.plain)
-                    badgeOverlay
-                    gridControlsOverlay
-                }
-                .overlay(selectionRing)
+                gridCover(compactTitle: false)
                 Button(action: open) { details.contentShape(Rectangle()) }.buttonStyle(.plain)
             }
             .onHover { hovered = $0 }
+        case .compactGrid:
+            gridCover(compactTitle: true)
+                .onHover { hovered = $0 }
+        case .coverOnlyGrid:
+            gridCover(compactTitle: false)
+                .help(title)
+                .onHover { hovered = $0 }
         }
+    }
+
+    private var listRow: some View {
+        HStack(spacing: 12) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    artwork.frame(width: 50)
+                    details
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if !badges.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(badges) { badgePill($0) }
+                }
+            }
+            HStack(spacing: 4) { controls() }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.16) : hovered ? Color.primary.opacity(0.05) : .clear)
+        )
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            }
+        }
+        .onHover { hovered = $0 }
+    }
+
+    private func gridCover(compactTitle: Bool) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: open) {
+                artwork
+                    .overlay(alignment: .bottomLeading) {
+                        if compactTitle {
+                            Text(title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 8)
+                                .padding(.top, 26)
+                                .background(
+                                    LinearGradient(colors: [.clear, .black.opacity(0.78)],
+                                                   startPoint: .top, endPoint: .bottom)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .scaleEffect(hovered ? 1.015 : 1)
+                    .animation(.snappy(duration: 0.18), value: hovered)
+            }.buttonStyle(.plain)
+            badgeOverlay
+            gridControlsOverlay
+        }
+        .overlay(selectionRing)
     }
 
     @ViewBuilder

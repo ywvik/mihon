@@ -265,6 +265,9 @@ struct SettingsView: View {
                     Picker("Appearance", selection: $model.library.preferences.appearance) {
                         ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    Picker("Interface style", selection: $model.library.displayOptions.interfaceStyle) {
+                        ForEach(InterfaceStyle.allCases) { Text($0.rawValue).tag($0) }
+                    }
                     Picker("Check library while Mihon is open", selection: $model.library.preferences.checkHours) {
                         Text("Manually").tag(0)
                         Text("Hourly").tag(1)

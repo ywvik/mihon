@@ -67,6 +67,16 @@ struct LibrarySettingsPopover: View {
                     }
                 case .display:
                     VStack(alignment: .leading, spacing: 8) {
+                        Text("Interface style").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Picker("Interface style", selection: options.interfaceStyle) {
+                            ForEach(InterfaceStyle.allCases) { style in
+                                Text(style.rawValue).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+
+                        Divider()
                         Text("Display mode").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Picker("Display mode", selection: options.displayMode) {
                             ForEach(LibraryDisplayOptions.Mode.allCases) { mode in

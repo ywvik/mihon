@@ -1,65 +1,57 @@
 import SwiftUI
 
+extension LibraryModel {
+    func navigate(to shelf: Shelf) {
+        if shelf == .extensions {
+            extensions.backToSources()
+            extensions.section = .sources
+        }
+        self.shelf = shelf
+        selectedSeries = nil
+        selectedFollowedKey = nil
+    }
+
+    var primaryShelves: [Shelf] {
+        var items: [Shelf] = [.library]
+        if inSidebar(.updates) { items.append(.updates) }
+        if inSidebar(.history) { items.append(.history) }
+        items.append(.extensions)
+        if inSidebar(.browse) { items.append(.browse) }
+        items.append(.more)
+        return items
+    }
+}
+
 struct LibraryNavigation: View {
     @Bindable var model: LibraryModel
-
-    private var selection: Binding<Shelf> {
-        Binding(
-            get: { model.shelf },
-            set: { select($0) }
-        )
-    }
-
-    private func select(_ shelf: Shelf) {
-        if shelf == .extensions {
-            model.extensions.backToSources()
-            model.extensions.section = .sources
-        }
-        model.shelf = shelf
-        model.selectedSeries = nil
-        model.selectedFollowedKey = nil
-    }
 
     var body: some View {
         let collections = [Shelf.current, .updates, .history, .favorites, .bookmarks].filter(model.inSidebar)
         let libraryShelves = [Shelf.library] + collections
         let discoverShelves: [Shelf] = [.extensions] + (model.inSidebar(.browse) ? [.browse] : []) + [.more]
-        List(selection: selection) {
+        List(selection: Binding(get: { model.shelf }, set: { model.navigate(to: $0) })) {
             Section("Library") {
-                ForEach(libraryShelves, id: \.self) { shelf in
-                    sidebarRow(shelf)
-                }
+                ForEach(libraryShelves, id: \.self, content: sidebarRow)
             }
-
             if !model.categories.isEmpty {
                 Section("Categories") {
-                    ForEach(model.categories, id: \.self) { name in
-                        sidebarRow(.category(name))
-                    }
+                    ForEach(model.categories, id: \.self) { sidebarRow(.category($0)) }
                 }
             }
-
             Section("Discover") {
-                ForEach(discoverShelves, id: \.self) { shelf in
-                    sidebarRow(shelf)
-                }
+                ForEach(discoverShelves, id: \.self, content: sidebarRow)
             }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             if model.incognito || model.downloadedOnly {
                 HStack(spacing: 8) {
-                    if model.incognito {
-                        Label("Incognito", systemImage: "eyeglasses")
-                    }
-                    if model.downloadedOnly {
-                        Label("Offline", systemImage: "arrow.down.circle")
-                    }
+                    if model.incognito { Label("Incognito", systemImage: "eyeglasses") }
+                    if model.downloadedOnly { Label("Offline", systemImage: "arrow.down.circle") }
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12).padding(.vertical, 6)
                 .liquidGlass(in: Capsule())
                 .padding(.bottom, 10)
             }
@@ -73,12 +65,94 @@ struct LibraryNavigation: View {
     }
 }
 
+struct FloatingNavigationDock: View {
+    @Bindable var model: LibraryModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(model.primaryShelves, id: \.self) { shelf in
+                let active = model.shelf == shelf
+                let count = model.badge(for: shelf)
+                Button { model.navigate(to: shelf) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: shelf.icon).font(.system(size: 13, weight: .semibold))
+                        Text(shelf.title).font(.callout.weight(active ? .semibold : .medium))
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(active ? Color.white.opacity(0.24) : Color.accentColor, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .foregroundStyle(active ? .white : .primary)
+                    .padding(.horizontal, 11).padding(.vertical, 7)
+                    .background(active ? Color.accentColor : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(shelf.title)
+            }
+        }
+        .padding(5)
+        .liquidGlass(in: Capsule())
+        .contentShape(Capsule())
+    }
+}
+
+struct StudioIconRail: View {
+    @Bindable var model: LibraryModel
+
+    var body: some View {
+        let topShelves = model.primaryShelves.filter { $0 != .more }
+        VStack(spacing: 8) {
+            ForEach(topShelves, id: \.self) { railButton($0) }
+            Spacer(minLength: 0)
+            if model.incognito {
+                Image(systemName: "eyeglasses").font(.caption).foregroundStyle(.secondary).help("Incognito mode")
+            }
+            if model.downloadedOnly {
+                Image(systemName: "arrow.down.circle").font(.caption).foregroundStyle(.secondary).help("Downloaded only")
+            }
+            railButton(.more)
+        }
+        .padding(.vertical, 12)
+        .frame(width: 52)
+        .background(.ultraThinMaterial)
+    }
+
+    private func railButton(_ shelf: Shelf) -> some View {
+        let active = model.shelf == shelf
+        let count = model.badge(for: shelf)
+        return Button { model.navigate(to: shelf) } label: {
+            Image(systemName: shelf.icon)
+                .font(.system(size: 16, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? .white : .secondary)
+                .frame(width: 36, height: 36)
+                .background(active ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 && !active {
+                        Circle().fill(Color.accentColor).frame(width: 7, height: 7).offset(x: -4, y: 4)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(count > 0 ? "\(shelf.title) (\(count))" : shelf.title)
+    }
+}
+
 struct MoreView: View {
     @Bindable var model: LibraryModel
 
     var body: some View {
         Form {
             Section {
+                Picker("Interface style", selection: $model.library.displayOptions.interfaceStyle) {
+                    ForEach(InterfaceStyle.allCases) { style in
+                        Label(style.rawValue, systemImage: style.symbol).tag(style)
+                    }
+                }
                 Toggle(isOn: $model.downloadedOnly) {
                     Label("Downloaded only", systemImage: "arrow.down.circle")
                     Text("Show local chapters in the library")

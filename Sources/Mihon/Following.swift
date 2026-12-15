@@ -261,6 +261,7 @@ struct SeriesDetail: View {
     @Bindable var model: LibraryModel
     let entry: FollowedSeries
     var inline = false
+    var showBack = true
     var onBack: (() -> Void)? = nil
     @State private var category = ""
     @State private var tracking = false
@@ -282,13 +283,10 @@ struct SeriesDetail: View {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle").foregroundStyle(.secondary)
                     Text("Refresh to reconnect this Android series, or choose Change Source in Library Options.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.quaternary.opacity(0.4))
+                .padding(.horizontal, 16).padding(.vertical, 8).background(.quaternary.opacity(0.4))
                 Divider()
             }
             ChapterList(
@@ -296,8 +294,8 @@ struct SeriesDetail: View {
                 manga: current.manga,
                 chapters: current.chapters,
                 sourceName: entry.source == entry.manga.title ? "" : entry.source,
-                backLabel: inline ? "Library" : nil,
-                onBack: inline ? closeDetail : nil,
+                backLabel: inline && showBack ? "Library" : nil,
+                onBack: inline && showBack ? closeDetail : nil,
                 onDone: inline ? nil : closeDetail,
                 onRefresh: { model.checkUpdates(only: entry.id) },
                 onOpenWeb: current.manga.webURL != nil ? { showingWebsite = true } : nil,

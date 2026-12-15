@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added three switchable interface styles—Floating Glass (sidebar), Floating Dock (full-width with bottom Liquid Glass dock and 2-column manga split) and Studio 3-Pane (slim icon rail, library list and live chapter pane)—under Settings → General, Library Settings → Display, More and the Library menu, and optimized library sorting and view code for faster rendering.
 - Added Android Mihon Library features: Filter/Sort/Display popover (Downloaded, Unread, Started, Bookmarked, Completed filters; 7 sort modes including Random; Compact, Comfortable, Cover-only and List display modes; overlay badge toggles), category tabs and category manager (create, rename, reorder, delete), Library multi-select bottom action bar, Open Random Entry, and full-window inline manga pages when opening library entries.
 - Separated Library, Updates and History to match Android Mihon: reading an online manga no longer adds it to Library automatically, Updates now shows only newly released chapters for manga in your Library grouped by date, and Add to Library buttons are available in Browse, History, Continue Reading and the reader toolbar.
 - Grouped chapters of the same manga together in both Grid and List library views, removed the duplicate Continue Reading banner from Library, added an Android-style local manga chapter page when opening a series, and cleaned up List view icons and progress bars.
