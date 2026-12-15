@@ -19,7 +19,8 @@ final class FollowingTests: XCTestCase {
     }
 
     func chapter(_ number: Int) -> OnlineChapter {
-        OnlineChapter(id: number, index: number, name: String(number), pageCount: 1, scanlator: nil, url: "/\(number)")
+        OnlineChapter(id: number, index: number, name: String(number), pageCount: 1, scanlator: nil, url: "/\(number)",
+                      chapterNumber: Double(number))
     }
 
     @MainActor
@@ -107,14 +108,20 @@ final class FollowingTests: XCTestCase {
         }
         model.library.add(saved)
         model.active = saved[0].id
+        model.document = Document(pages: [Page.placeholder(saved[0].url)])
+        model.syncAdjacentChapters()
         let online = manga.origin(for: chapter(2))
         XCTAssertEqual(model.destination(1)?.id, online)
-        model.readerSettings.transition = true
-        model.chapter(1, fromPage: true)
-        XCTAssertEqual(model.proposedChapter?.id, online)
+        model.library.preferences.downloadAhead = 0
+        model.turn(1)
+        XCTAssertEqual(model.viewerTransition, .next)
+        XCTAssertEqual(model.chapterTransition(for: .next)?.to?.id, online)
+        XCTAssertEqual(model.chapterTransition(for: .next)?.gap, 0)
         XCTAssertNil(model.library.queue)
         model.downloadedOnly = true
+        model.syncAdjacentChapters()
         XCTAssertEqual(model.destination(1)?.id, saved[1].id)
+        XCTAssertEqual(model.chapterTransition(for: .next)?.gap, 1)
         model.downloadedOnly = false
         model.library.preferences.skipCompleted = true
         model.library.onlineRead = [online]

@@ -96,6 +96,8 @@ final class ChapterStream {
         book = Document(pages: Page.slots(in: chapter.url, count: chapter.count, pending: true))
     }
 
+    var hasReadyPage: Bool { remaining < chapter.count }
+
     func receive(_ page: Page, at index: Int, in model: LibraryModel) {
         book.replace(page, at: index)
         if !page.isMissing { remaining -= 1 }
@@ -104,29 +106,35 @@ final class ChapterStream {
         } else if model.stream === self || model.chapterRequest(for: chapter) != nil {
             presentIfReady(in: model)
         }
+        model.streamDidUpdate(self)
     }
 
-    func presentIfReady(in model: LibraryModel) {
-        let request = model.chapterRequest(for: chapter)
-        let start = request?.startPage(for: chapter) ?? chapter.page
-        guard !presented, !book.pages[start].pending, remaining < chapter.count else { return }
+    func adoptIntoReader(in model: LibraryModel) {
+        guard !presented else { return }
         presented = true
         var item = chapter
         item.missingPages = remaining == 0 ? nil : remaining
         model.library.add([item])
         if let origin = item.origin { model.library.importedPages?.removeValue(forKey: origin) }
         model.seriesDetail = nil
-        model.open(item.id, at: request?.previous == true ? Int.max : start, continuing: request?.previous == false)
+    }
+
+    func presentIfReady(in model: LibraryModel) {
+        let request = model.chapterRequest(for: chapter)
+        let start = request?.startPage(for: chapter) ?? chapter.page
+        guard !presented, !book.pages[start].pending, hasReadyPage else { return }
+        adoptIntoReader(in: model)
+        model.open(chapter.id, at: request?.previous == true ? Int.max : start, continuing: request?.previous == false)
     }
 
     func finish(in model: LibraryModel) {
-        guard presented else { return }
         if remaining > 0 {
             for index in book.pages.indices where book.pages[index].pending {
                 book.replace(Page.placeholder(book.pages[index].file), at: index)
             }
-            if model.active == chapter.id { model.document = book }
+            if presented && model.active == chapter.id { model.document = book }
         }
+        guard presented else { return }
         model.edit(chapter.id) { $0.missingPages = remaining == 0 ? nil : remaining }
         if model.active == chapter.id { model.markLastSpread() }
     }

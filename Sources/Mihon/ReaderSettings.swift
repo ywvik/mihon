@@ -74,12 +74,11 @@ struct ReaderSettings: Codable, Equatable {
         set { skipFilteredChapters = newValue }
     }
     var skipDuplicates = false
-    var autoNextChapter: Bool?
-    var autoNext: Bool {
-        get { autoNextChapter ?? true }
-        set { autoNextChapter = newValue }
+    var alwaysShowChapterTransition: Bool?
+    var alwaysShowTransition: Bool {
+        get { alwaysShowChapterTransition ?? true }
+        set { alwaysShowChapterTransition = newValue }
     }
-    var transition = false
     var flash = false
     var flashColor = FlashColor.black
     var flashDuration = 100
@@ -254,9 +253,7 @@ struct ReaderPreferencesView: View {
             Stepper("Auto turn delay · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
         }
         Section("Chapter navigation") {
-            Toggle("Open next chapter automatically", isOn: $model.readerSettings.autoNext)
-                .help("Wait for the auto turn delay after the last page, even when auto turn is off.")
-            Toggle("Show chapter transition", isOn: $model.readerSettings.transition)
+            Toggle("Always show chapter transition", isOn: $model.readerSettings.alwaysShowTransition)
             Toggle("Skip filtered chapters", isOn: $model.readerSettings.skipFiltered)
             Toggle("Skip duplicate chapters", isOn: $model.readerSettings.skipDuplicates)
                 .help("Prefer the current translation group when a chapter has several releases.")

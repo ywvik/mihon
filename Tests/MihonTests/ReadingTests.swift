@@ -440,8 +440,14 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(model.visible, [0, 1])
         model.arrow(right: true, skipChapter: false)
         XCTAssertEqual(model.page, 2)
+        for _ in 0..<100 where model.nextAdjacent?.state.isLoaded != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         model.turn(1)
-        try await loaded()
+        XCTAssertEqual(model.viewerTransition, .next)
+        XCTAssertEqual(model.active, first)
+        model.turn(1)
+        XCTAssertNil(model.viewerTransition)
         XCTAssertEqual(model.active, second)
         XCTAssertEqual(model.page, 0)
         model.library.preferences.soloCover = true
@@ -457,12 +463,12 @@ final class ReadingTests: XCTestCase {
         model.arrow(right: false, skipChapter: true)
         try await loaded()
         XCTAssertEqual(model.active, first)
-        XCTAssertEqual(model.page, 2)
+        XCTAssertEqual(model.page, 0)
         XCTAssertEqual(model.zoom, 1)
     }
 
     @MainActor
-    func testFinalSpreadPreparesNextChapterAndKeepsTheLastPageVisible() async throws {
+    func testPagedTransitionShowsCardByDefaultAndSkipsWhenDisabled() async throws {
         let home = try ScratchFolder()
         let one = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
         let two = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
@@ -472,84 +478,78 @@ final class ReadingTests: XCTestCase {
         model.library.add(try Documents.discover(home.url))
         model.open(one)
         while model.loading { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertNil(model.preparedChapter)
-        model.readerSettings.paged.wide = .split
-        model.go(2)
-        let prepared = try XCTUnwrap(model.preparedChapter)
-        XCTAssertEqual(prepared.id, two)
-        let book = try await prepared.task.value
-        XCTAssertNotNil(PageCache.shared.preview(for: book.pages[0]))
+        let session = model.readerSession
+        for _ in 0..<100 where model.nextAdjacent?.state.isLoaded != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let preloadedBook = try XCTUnwrap(model.nextAdjacent?.state.document)
+        XCTAssertNotNil(PageCache.shared.preview(for: preloadedBook.pages[0]))
         XCTAssertEqual(model.active, one)
         XCTAssertNil(model.library.chapters.last?.opened)
+
+        // Wide split on last page must finish second half before transition.
+        model.readerSettings.paged.wide = .split
+        model.go(2)
         model.advance(1)
         XCTAssertTrue(model.secondHalf)
-        XCTAssertEqual(model.active, one)
+        XCTAssertNil(model.viewerTransition)
+
+        // With default alwaysShowTransition = true, next turn shows Next transition card.
         model.autoplay = true
         model.advance(1)
-        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.viewerTransition, .next)
+        XCTAssertEqual(model.active, one)
+        XCTAssertEqual(model.chapterTransition(for: .next)?.to?.id, two)
+
+        // Turning back returns to the last half of Chapter 1.
+        model.advance(-1)
+        XCTAssertNil(model.viewerTransition)
+        XCTAssertTrue(model.secondHalf)
+
+        // Advancing through the transition activates Chapter 2 seamlessly without resetting session.
+        model.advance(1)
+        XCTAssertEqual(model.viewerTransition, .next)
+        model.advance(1)
+        XCTAssertNil(model.viewerTransition)
         XCTAssertEqual(model.active, two)
         XCTAssertEqual(model.page, 0)
-        XCTAssertEqual(model.document?.revision, book.revision)
+        XCTAssertEqual(model.readerSession, session)
+        XCTAssertEqual(model.document?.revision, preloadedBook.revision)
         XCTAssertTrue(model.autoplay)
+        XCTAssertEqual(model.prevAdjacent?.state.chapter?.id, one)
+
+        // Turning backward past page 0 crosses Prev transition to the last half of Chapter 1.
+        model.advance(-1)
+        XCTAssertEqual(model.viewerTransition, .prev)
+        model.advance(-1)
+        XCTAssertNil(model.viewerTransition)
+        XCTAssertEqual(model.active, one)
+        XCTAssertEqual(model.page, 2)
+        XCTAssertTrue(model.secondHalf)
+        XCTAssertFalse(model.autoplay)
+
+        // With alwaysShowTransition = false and Chapter 2 already loaded, turning forward skips transition.
+        model.readerSettings.alwaysShowTransition = false
+        model.advance(1)
+        XCTAssertNil(model.viewerTransition)
+        XCTAssertEqual(model.active, two)
+        XCTAssertEqual(model.page, 0)
+
+        // Reaching end of last chapter shows "no next chapter", reveals controls and stops autoplay.
+        model.immersive = true
+        model.autoplay = true
         model.go(2, second: true)
         model.advance(1)
-        XCTAssertEqual(model.active, two)
-        XCTAssertNil(model.preparedChapter)
+        XCTAssertEqual(model.viewerTransition, .next)
+        XCTAssertNil(model.chapterTransition(for: .next)?.to)
+        XCTAssertFalse(model.immersive)
         XCTAssertFalse(model.autoplay)
+        XCTAssertEqual(model.active, two)
         model.close()
     }
 
     @MainActor
-    func testAutomaticChapterChangeWaitsForTheLastHalfAndDoesNotBounceBack() async throws {
-        _ = NSApplication.shared
-        let home = try ScratchFolder()
-        let first = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
-        let second = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
-        try makePages(in: first)
-        try makePages(in: second)
-        let model = LibraryModel(home: home.url)
-        model.library.add(try Documents.discover(home.url))
-        model.readerSettings.paged.wide = .split
-        model.library.preferences.seconds = 2
-        model.open(first, at: 2)
-        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
-        let host = NSHostingView(rootView: RootView(model: model).environment(\.controlActiveState, .key))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 510),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        host.sizingOptions = []
-        window.contentView = host
-        window.alphaValue = 0
-        window.orderBack(nil)
-        defer { model.close(); window.orderOut(nil); window.contentView = nil }
-        host.layoutSubtreeIfNeeded()
-        XCTAssertTrue(model.readerSettings.autoNext)
-        XCTAssertNil(model.automaticNextChapter)
-        model.advance(1)
-        for _ in 0..<100 where model.chapterEnd != .ready {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(model.secondHalf)
-        XCTAssertEqual(model.automaticNextChapter?.id, second)
-        model.readerSettings.autoNext = false
-        XCTAssertNil(model.automaticNextChapter)
-        model.readerSettings.autoNext = true
-        model.edit(first) { $0.missingPages = 1 }
-        XCTAssertNil(model.automaticNextChapter)
-        model.edit(first) { $0.missingPages = nil }
-        for _ in 0..<200 where model.active != second {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(model.active, second)
-        XCTAssertEqual(model.page, 0)
-        model.chapter(-1)
-        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(model.active, first)
-        XCTAssertEqual(model.chapterEnd, .stay)
-        XCTAssertNil(model.automaticNextChapter)
-    }
-
-    @MainActor
-    func testScrollPastStripEndOpensNextChapterAtTheTop() async throws {
+    func testLongStripScrollsSeamlesslyAcrossChaptersAndBack() async throws {
         _ = NSApplication.shared
         let home = try ScratchFolder()
         let first = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
@@ -559,8 +559,12 @@ final class ReadingTests: XCTestCase {
         let model = LibraryModel(home: home.url)
         model.library.add(try Documents.discover(home.url))
         model.library.preferences.layout = .strip
-        model.open(first, at: 2)
+        model.open(first, at: 0)
         while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<100 where model.nextAdjacent?.state.isLoaded != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let session = model.readerSession
         let host = NSHostingView(rootView: RootView(model: model))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 440),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -568,26 +572,99 @@ final class ReadingTests: XCTestCase {
         window.contentView = host
         window.alphaValue = 0
         window.orderBack(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
         host.layoutSubtreeIfNeeded()
+
         let viewport = try XCTUnwrap(model.readerViewport)
-        let height = try XCTUnwrap(viewport.documentView).frame.height
-        viewport.contentView.scroll(to: CGPoint(x: 0, y: height - viewport.contentView.bounds.height))
+        let initialStartY = viewport.contentView.bounds.minY
+        // Prev transition sits above Chapter 1 page 0, so initial scroll starts below y = 0.
+        XCTAssertGreaterThan(initialStartY, 0)
+        let totalHeight = try XCTUnwrap(viewport.documentView).frame.height
+        model.zoom = 1.25
+        host.layoutSubtreeIfNeeded()
+
+        // Scroll smoothly down past Chapter 1 and its transition card into Chapter 2.
+        let zoomedHeight = try XCTUnwrap(viewport.documentView).frame.height
+        XCTAssertGreaterThan(zoomedHeight, totalHeight)
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: zoomedHeight - viewport.contentView.bounds.height - 600))
         viewport.reflectScrolledClipView(viewport.contentView)
-        XCTAssertTrue(viewport.atStripEnd)
-        XCTAssertEqual(model.active, first)
-        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                         wheel1: 3, wheel2: 0, wheel3: 0))
-        viewport.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
-        for _ in 0..<100 where model.loading || model.readerViewport == nil {
-            try await Task.sleep(for: .milliseconds(10))
-            host.layoutSubtreeIfNeeded()
-        }
+        host.layoutSubtreeIfNeeded()
+
         XCTAssertEqual(model.active, second)
-        XCTAssertEqual(model.page, 0)
-        XCTAssertTrue(model.readerViewport?.window === window)
-        XCTAssertEqual(model.readerViewport?.contentView.bounds.minY, 0)
-        model.close()
+        XCTAssertEqual(model.readerSession, session)
+        XCTAssertTrue(model.readerViewport === viewport)
+        XCTAssertEqual(model.zoom, 1.25)
+        XCTAssertTrue(model.library.chapters.first { $0.id == first }?.completed == true)
+        XCTAssertEqual(model.prevAdjacent?.state.chapter?.id, first)
+
+        // Scroll back up into Chapter 1 seamlessly.
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: 200))
+        viewport.reflectScrolledClipView(viewport.contentView)
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(model.active, first)
+        XCTAssertEqual(model.readerSession, session)
+        XCTAssertTrue(model.readerViewport === viewport)
+        XCTAssertEqual(model.nextAdjacent?.state.chapter?.id, second)
+
+        // Turning off alwaysShowTransition removes the transition card between adjacent loaded chapters.
+        let heightWithTransition = try XCTUnwrap(viewport.documentView).frame.height
+        model.readerSettings.alwaysShowTransition = false
+        host.layoutSubtreeIfNeeded()
+        let heightWithoutTransition = try XCTUnwrap(viewport.documentView).frame.height
+        XCTAssertLessThan(heightWithoutTransition, heightWithTransition)
+    }
+
+    @MainActor
+    func testLongStripPreloadsPreviousChapterWhenScrollingUpWithoutJump() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        let first = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
+        let second = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: first)
+        try makePages(in: second)
+        let model = LibraryModel(home: home.url)
+        model.library.add(try Documents.discover(home.url))
+        model.library.preferences.layout = .strip
+        model.open(second, at: 0)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        // Previous chapter starts unloaded (Wait), just like Android Mihon.
+        XCTAssertEqual(model.prevAdjacent?.state, .wait)
+
+        let host = NSHostingView(rootView: RootView(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 440),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+
+        let viewport = try XCTUnwrap(model.readerViewport)
+        let startY = viewport.contentView.bounds.minY
+        let heightBefore = try XCTUnwrap(viewport.documentView).frame.height
+        XCTAssertGreaterThan(startY, 0)
+        // Scroll up slightly to reveal the Previous chapter transition card.
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: startY - 120))
+        viewport.reflectScrolledClipView(viewport.contentView)
+        for _ in 0..<100 where model.prevAdjacent?.state.isLoaded != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(model.prevAdjacent?.state.isLoaded == true)
+        host.layoutSubtreeIfNeeded()
+        let heightAfter = try XCTUnwrap(viewport.documentView).frame.height
+        let insertedHeight = heightAfter - heightBefore
+        XCTAssertGreaterThan(insertedHeight, 100)
+        // Scroll origin must shift by the exact inserted height so screen pixels do not jump.
+        XCTAssertEqual(viewport.contentView.bounds.minY, (startY - 120) + insertedHeight, accuracy: 1)
+
+        // Keep scrolling up into Chapter 1's last page to switch active chapter seamlessly.
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: insertedHeight - 300))
+        viewport.reflectScrolledClipView(viewport.contentView)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(model.active, first)
+        XCTAssertEqual(model.nextAdjacent?.state.chapter?.id, second)
     }
 
     @MainActor

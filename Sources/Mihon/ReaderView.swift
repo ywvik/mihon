@@ -53,6 +53,7 @@ private struct ReloadChapterButton: NSViewRepresentable {
 
 struct PageView: View {
     let model: LibraryModel
+    let chapterID: URL
     let page: Page
     let index: Int
     let frame: CGSize
@@ -126,7 +127,7 @@ struct PageView: View {
 
     @ViewBuilder private var pageActions: some View {
         Button("Use as Chapter Cover") {
-            if let active = model.active { model.edit(active) { $0.coverPage = index } }
+            model.edit(chapterID) { $0.coverPage = index }
         }.disabled(bitmap == nil)
         if let bitmap {
             ShareLink(item: Image(decorative: bitmap, scale: 1),
@@ -149,74 +150,6 @@ struct PageView: View {
     }
 }
 
-private struct NextChapterCountdown: View {
-    let model: LibraryModel
-    let item: Chapter
-    let delay: Int
-    @State private var remaining = 0
-    @State private var target: URL?
-    @State private var message: String?
-    @State private var attempt = 0
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let target {
-                Button { model.continueReading(to: target) } label: {
-                    Label("Next chapter in \(remaining)s", systemImage: "forward.end.fill")
-                        .monospacedDigit()
-                }.buttonStyle(.plain).help("Open next chapter now")
-                Button("Stay") { model.chapterEnd = .stay }
-                    .controlSize(.small)
-            } else if let message {
-                Text(message).lineLimit(2)
-                if item.sourceSeriesKey != nil, !model.incognito, !model.downloadedOnly,
-                   model.library.preferences.downloadAhead != 0 {
-                    Button { attempt += 1 } label: {
-                        Label("Check again", systemImage: "arrow.clockwise")
-                    }.controlSize(.small)
-                }
-                Button { model.chapterEnd = .stay } label: {
-                    Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
-                }.buttonStyle(.plain)
-            } else {
-                ProgressView().controlSize(.small)
-                Text("Checking for the next chapter…")
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .padding(14)
-        .task(id: attempt) {
-            target = nil
-            message = nil
-            do {
-                try await model.restoreReaderSource(for: item, refresh: attempt > 0)
-            } catch {
-                guard !Task.isCancelled else { return }
-                if model.automaticNextChapter == nil {
-                    message = "Couldn’t check for new chapters"
-                    return
-                }
-            }
-            guard !Task.isCancelled else { return }
-            guard let next = model.automaticNextChapter else {
-                message = model.chapterEndMessage
-                return
-            }
-            let destination = next.origin ?? next.id
-            target = destination
-            for seconds in (1...delay).reversed() {
-                remaining = seconds
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            }
-            guard !Task.isCancelled else { return }
-            target = nil
-            model.continueReading(to: destination)
-            if model.chapterEnd == .ready { message = model.chapterEndMessage }
-        }
-    }
-}
-
 struct ReaderView: View {
     @Bindable var model: LibraryModel
     let item: Chapter
@@ -228,7 +161,6 @@ struct ReaderView: View {
     @State private var flash: Color?
     @State private var turns = 0
     @State private var awake: NSObjectProtocol?
-    @Environment(\.controlActiveState) private var windowState
 
     private var prefs: Preferences { model.library.preferences }
     private var settings: ReaderSettings { prefs.reader }
@@ -252,16 +184,9 @@ struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 GeometryReader { proxy in
-                    ReaderCanvas(model: model, document: document, size: proxy.size)
-                        .id(item.id)
+                    ReaderCanvas(model: model, item: item, document: document, size: proxy.size)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .background(settings.background.color)
-                        .overlay(alignment: .topTrailing) {
-                            if windowState == .key, !showSettings, !model.showPages, !model.jump,
-                               model.canStartCountdown {
-                                NextChapterCountdown(model: model, item: item, delay: prefs.seconds)
-                            }
-                        }
                         .overlay {
                             if verticalSlider && !model.immersive { verticalNavigator(proxy.size) }
                             if showHint && settings.showZones { zones }
@@ -312,13 +237,7 @@ struct ReaderView: View {
             Button("Cancel", role: .cancel) { pageText = "" }
         }
         .sheet(isPresented: $showSettings) { ReaderSettingsSheet(model: model) }
-        .alert("Change chapter?", isPresented: Binding(get: { model.proposedChapter != nil },
-                                                        set: { if !$0 { model.proposedChapter = nil } }),
-               presenting: model.proposedChapter) { destination in
-            Button("Open Chapter") { model.openChapter(destination) }
-            Button("Cancel", role: .cancel) {}
-        } message: { destination in Text(destination.title) }
-        .onChange(of: item.page) {
+        .onChange(of: "\(item.id)-\(item.page)-\(model.viewerTransition.map { "\($0)" } ?? "")") {
             if settings.flash { turns += 1 }
         }
         .task(id: turns) {
@@ -335,12 +254,16 @@ struct ReaderView: View {
             }
             if !Task.isCancelled { flash = nil }
         }
-        .onChange(of: model.readerLayout.mode) { model.zoom = 1; model.secondHalf = false }
+        .onChange(of: model.readerLayout.mode) { model.zoom = 1; model.secondHalf = false; model.viewerTransition = nil }
         .onChange(of: settings.paged.wide) { model.secondHalf = false }
+        .onChange(of: settings.skipDuplicates) { model.syncAdjacentChapters() }
+        .onChange(of: settings.skipFiltered) { model.syncAdjacentChapters() }
+        .onChange(of: prefs.skipCompleted) { model.syncAdjacentChapters() }
+        .onChange(of: model.downloadedOnly) { model.syncAdjacentChapters() }
         .onChange(of: model.minimumZoom) { model.zoom = max(model.minimumZoom, model.zoom) }
         .onChange(of: settings.keepAwake, initial: true) { updateAwake(settings.keepAwake) }
         .onDisappear { updateAwake(false) }
-        .task(id: "\(item.id)-\(model.readerLayout.mode)") {
+        .task(id: "\(model.readerSession)-\(model.readerLayout.mode)") {
             showHint = settings.showMode || settings.showZones
             try? await Task.sleep(for: .seconds(1.6))
             if !Task.isCancelled { showHint = false }
@@ -352,7 +275,7 @@ struct ReaderView: View {
                 _ = await PageCache.shared.image(for: document.pages[index], limit: 2560)
             }
         }
-        .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.page)") {
+        .task(id: "\(model.autoplay)-\(prefs.seconds)-\(item.id)-\(item.page)-\(model.viewerTransition.map { "\($0)" } ?? "")") {
             while model.autoplay && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(prefs.seconds))
                 if !Task.isCancelled { model.advance(1) }

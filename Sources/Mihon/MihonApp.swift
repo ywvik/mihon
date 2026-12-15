@@ -174,7 +174,7 @@ struct RootView: View {
         ZStack {
             if let book = model.document, let item = model.current {
                 ReaderView(model: model, item: item, document: book)
-                    .id(item.id)
+                    .id(model.readerSession)
             } else {
                 LibraryView(model: model)
             }
@@ -265,7 +265,7 @@ struct SettingsView: View {
                     }
                     Picker("Download upcoming chapters", selection: $model.library.preferences.downloadAhead) {
                         Text("Off").tag(Int?.some(0))
-                        Text("On the last page").tag(Int?.none)
+                        Text("Near end of chapter").tag(Int?.none)
                         Text("1 chapter ahead").tag(Int?.some(1))
                         Text("2 chapters ahead").tag(Int?.some(2))
                         Text("5 chapters ahead").tag(Int?.some(5))

@@ -92,12 +92,23 @@ extension LibraryModel {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard let client = extensions.api else {
-                if !Task.isCancelled { error = extensions.error ?? "Start the extension helper to resume downloads." }
+                if !Task.isCancelled {
+                    let message = extensions.error ?? "Start the extension helper to resume downloads."
+                    error = message
+                    for kind in [TransitionKind.next, .prev] {
+                        if var slot = adjacentSlot(kind), slot.state == .loading {
+                            slot.state = .error(message)
+                            setAdjacentSlot(kind, slot)
+                        }
+                    }
+                }
                 return
             }
             while !Task.isCancelled {
                 let requested = waitingForChapter.flatMap { request in
                     library.queue?.first { $0.id == request.origin && $0.failure == nil }
+                } ?? adjacentPreloadOrigin().flatMap { origin in
+                    library.queue?.first { $0.id == origin && $0.failure == nil }
                 }
                 guard let job = requested ?? library.queue?.first(where: { $0.failure == nil }) else { break }
                 downloadProgress = job.chapter.name
@@ -108,10 +119,13 @@ extension LibraryModel {
                     if let missing = saved.missingPages { throw ReadingError("\(missing) pages unavailable.") }
                     library.queue?.removeAll { $0.id == job.id }
                     if current?.onlineSeries == saved.onlineSeries && active != saved.id {
-                        prepareNextChapter()
+                        adjacentDownloadFinished(saved)
                     }
                 } catch {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled {
+                        adjacentDownloadCancelled(job.id)
+                        return
+                    }
                     if waitingForChapter?.origin == job.id {
                         cancelChapterWait()
                         self.error = "Could not open \(job.chapter.name). \(error.localizedDescription)"
@@ -119,6 +133,7 @@ extension LibraryModel {
                     if let index = library.queue?.firstIndex(where: { $0.id == job.id }) {
                         library.queue?[index].failure = error.localizedDescription
                     }
+                    adjacentDownloadFailed(job.id, message: error.localizedDescription)
                 }
             }
         }

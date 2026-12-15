@@ -1,9 +1,5 @@
 import AppKit
 
-enum ChapterEnd {
-    case reading, ready, stay
-}
-
 struct ChapterRequest {
     let origin: URL
     let previous: Bool
@@ -36,6 +32,8 @@ enum ChapterDestination: Identifiable {
         }
     }
 
+    var targetKey: URL { origin ?? id }
+
     func isRead(in library: Library) -> Bool {
         switch self {
         case .saved(let chapter, _): chapter.completed
@@ -51,10 +49,67 @@ enum ChapterDestination: Identifiable {
     }
 }
 
+enum AdjacentState: Equatable {
+    case wait
+    case loading
+    case loaded(Chapter, Document)
+    case error(String)
+
+    var loadState: TransitionLoadState {
+        switch self {
+        case .wait: .wait
+        case .loading: .loading
+        case .loaded: .loaded
+        case .error(let message): .error(message)
+        }
+    }
+
+    var chapter: Chapter? {
+        if case .loaded(let chapter, _) = self { return chapter }
+        return nil
+    }
+
+    var document: Document? {
+        if case .loaded(_, let book) = self { return book }
+        return nil
+    }
+
+    var isLoaded: Bool {
+        if case .loaded = self { return true }
+        return false
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.wait, .wait), (.loading, .loading): true
+        case (.loaded(let lc, let ld), .loaded(let rc, let rd)):
+            lc.id == rc.id && ld.revision == rd.revision
+        case (.error(let l), .error(let r)): l == r
+        default: false
+        }
+    }
+}
+
+struct AdjacentChapter {
+    var destination: ChapterDestination
+    var state: AdjacentState = .wait
+    var task: Task<Void, Never>?
+
+    var targetKey: URL { destination.targetKey }
+}
+
 extension LibraryModel {
     func chapterRequest(for chapter: Chapter) -> ChapterRequest? {
         guard let waitingForChapter, waitingForChapter.origin == chapter.origin else { return nil }
         return waitingForChapter
+    }
+
+    func adjacentSlot(_ kind: TransitionKind) -> AdjacentChapter? {
+        kind == .prev ? prevAdjacent : nextAdjacent
+    }
+
+    func setAdjacentSlot(_ kind: TransitionKind, _ slot: AdjacentChapter?) {
+        if kind == .prev { prevAdjacent = slot } else { nextAdjacent = slot }
     }
 
     func sourceChapters(for key: String) -> (OnlineManga, [OnlineChapter])? {
@@ -64,6 +119,73 @@ extension LibraryModel {
         if let entry = library.subscriptions?[key] { return (entry.manga, entry.chapters) }
         if let readerSource, readerSource.manga.seriesKey == key { return readerSource }
         return nil
+    }
+
+    private func onlineMetadata(for chapter: Chapter) -> OnlineChapter? {
+        guard let key = chapter.onlineSeries, let link = chapter.chapterLink,
+              let (_, chapters) = sourceChapters(for: key) else { return nil }
+        return chapters.first { $0.url == link }
+    }
+
+    func chapterInfo(for chapter: Chapter) -> ChapterInfo {
+        let online = onlineMetadata(for: chapter)
+        let streaming = stream?.chapter.id == chapter.id || queuedStream?.chapter.id == chapter.id
+        let downloaded = chapter.missingPages == nil && !streaming
+        return ChapterInfo(
+            id: chapter.id,
+            name: chapter.title,
+            scanlator: online?.scanlator,
+            number: online?.number,
+            downloaded: downloaded
+        )
+    }
+
+    func chapterInfo(for destination: ChapterDestination) -> ChapterInfo {
+        switch destination {
+        case .saved(let chapter, _):
+            return chapterInfo(for: chapter)
+        case .online(let job, _):
+            let saved = library.chapters.first {
+                $0.origin == job.id && $0.missingPages == nil && FileManager.default.fileExists(atPath: $0.url.path)
+            }
+            return ChapterInfo(
+                id: job.id,
+                name: job.chapter.name,
+                scanlator: job.chapter.scanlator,
+                number: job.chapter.number,
+                downloaded: saved != nil
+            )
+        }
+    }
+
+    func chapterTransition(for kind: TransitionKind) -> ChapterTransition? {
+        guard let current else { return nil }
+        let fromInfo = chapterInfo(for: current)
+        let slot = adjacentSlot(kind)
+        let toInfo = slot.map { chapterInfo(for: $0.destination) }
+        let loadState: TransitionLoadState
+        if let slot {
+            loadState = slot.state.loadState
+        } else if kind == .next && sourceRestoreTask != nil {
+            loadState = .loading
+        } else {
+            loadState = .wait
+        }
+        let manualLoad: Bool
+        if let slot, case .online = slot.destination, slot.state == .wait {
+            manualLoad = !canAutoPreloadOnline(slot.destination)
+        } else {
+            manualLoad = false
+        }
+        return kind == .prev
+            ? .prev(from: fromInfo, to: toInfo, state: loadState, manualLoad: manualLoad)
+            : .next(from: fromInfo, to: toInfo, state: loadState, manualLoad: manualLoad)
+    }
+
+    func canAutoPreloadOnline(_ destination: ChapterDestination) -> Bool {
+        guard case .online(let job, _) = destination else { return true }
+        return !incognito && !downloadedOnly && library.preferences.downloadAhead != 0
+            && canPrefetch(job.manga) && (extensions.api != nil || extensions.runtime.installed)
     }
 
     func restoreReaderSource(for item: Chapter, refresh: Bool = false) async throws {
@@ -78,7 +200,7 @@ extension LibraryModel {
         if !refresh, let (manga, chapters) = sourceChapters(for: key), let saved = match(manga, chapters) {
             selected = saved
         } else {
-            guard !incognito, !downloadedOnly, library.preferences.downloadAhead != 0,
+            guard !incognito, !downloadedOnly,
                   extensions.api != nil || extensions.runtime.installed else { return }
             let api = try await extensions.readerClient()
             guard let manga = try await api.storedManga(title: item.series, key: key) else {
@@ -116,49 +238,22 @@ extension LibraryModel {
         if refresh, case .online(let job, _) = destination(1) {
             library.queue?.removeAll { $0.id == job.id && $0.failure != nil }
         }
-        prepareNextChapter()
+        syncAdjacentChapters()
+        preloadNextAfterLoad()
+        preloadNextIfNearEnd()
     }
 
-    var canStartCountdown: Bool {
-        chapterEnd == .ready && readerSettings.autoNext && !autoplay && !loading &&
-            reloadTask == nil && proposedChapter == nil && error == nil && current?.missingPages == nil
-    }
-
-    var automaticNextChapter: ChapterDestination? {
-        guard canStartCountdown, let next = destination(1) else { return nil }
-        if case .online(let job, _) = next {
-            guard !incognito, library.preferences.downloadAhead != 0,
-                  extensions.api != nil || extensions.runtime.installed,
-                  library.queue?.contains(where: { $0.id == job.id && $0.failure != nil }) != true,
-                  downloadTask != nil || library.queue?.contains(where: { $0.failure == nil }) != true else { return nil }
+    func startSourceRestoreIfNeeded(for item: Chapter) {
+        sourceRestoreTask?.cancel()
+        sourceRestoreTask = nil
+        guard let key = item.sourceSeriesKey, !incognito, !downloadedOnly,
+              extensions.api != nil || extensions.runtime.installed else { return }
+        let needsRestore = item.onlineSeries == nil || item.chapterLink == nil || sourceChapters(for: key) == nil
+        guard needsRestore else { return }
+        sourceRestoreTask = Task { [weak self] in
+            defer { self?.sourceRestoreTask = nil }
+            try? await self?.restoreReaderSource(for: item)
         }
-        return next
-    }
-
-    var chapterEndMessage: String {
-        guard let key = current?.sourceSeriesKey else { return "No next chapter in this series" }
-        if incognito || downloadedOnly || library.preferences.downloadAhead == 0 {
-            return "No next chapter downloaded"
-        }
-        if let next = destination(1) {
-            if library.queue?.contains(where: { $0.id == next.origin && $0.failure != nil }) == true {
-                return "Next chapter download failed"
-            }
-            if downloadTask == nil && library.queue?.contains(where: { $0.failure == nil }) == true {
-                return "Downloads are paused"
-            }
-        }
-        guard let (_, chapters) = sourceChapters(for: key) else { return "Source unavailable" }
-        if chapters.first?.url == current?.chapterLink { return "You’re on the latest chapter" }
-        return "No next chapter available"
-    }
-
-    func continueReading(to target: URL) {
-        guard let next = automaticNextChapter, (next.origin ?? next.id) == target else { return }
-        if readerLayout.layout.isStrip, let last = document?.pages.indices.last, page != last {
-            recordPage(last)
-        }
-        changeChapter(to: next, fromPage: true)
     }
 
     func readerChapters(for item: Chapter) -> [ChapterDestination] {
@@ -230,56 +325,329 @@ extension LibraryModel {
         library.readerOptions(for: manga.seriesKey).downloaded != .no
     }
 
-    func prepareNextChapter() {
-        guard !incognito, let document, let last = document.pages.last, !last.isMissing,
-              visible.contains(document.pages.count - 1), let next = destination(1) else { return }
-        switch next {
-        case .saved(let chapter, _):
-            guard preparedChapter?.id != chapter.id else { return }
-            preparedChapter?.task.cancel()
-            let task = Task.detached(priority: .utility) {
-                let book = try chapter.loadDocument()
-                try Task.checkCancellation()
-                _ = await PageCache.shared.image(for: book.pages[0], limit: 2560)
-                return book
+    func syncAdjacentChapters() {
+        syncAdjacent(.prev)
+        syncAdjacent(.next)
+    }
+
+    private func syncAdjacent(_ kind: TransitionKind) {
+        let target = destination(kind == .prev ? -1 : 1)
+        let existing = adjacentSlot(kind)
+        guard let target else {
+            existing?.task?.cancel()
+            setAdjacentSlot(kind, nil)
+            return
+        }
+        if var slot = existing, slot.targetKey == target.targetKey {
+            let wasOnline: Bool
+            if case .online = slot.destination { wasOnline = true } else { wasOnline = false }
+            slot.destination = target
+            if case .saved(let saved, _) = target {
+                if case .loaded(_, let book) = slot.state {
+                    slot.state = .loaded(saved, book)
+                } else if wasOnline && slot.state == .loading {
+                    setAdjacentSlot(kind, slot)
+                    loadSavedAdjacent(saved, kind: kind)
+                    return
+                }
             }
-            preparedChapter = (chapter.id, task)
+            setAdjacentSlot(kind, slot)
+            return
+        }
+
+        existing?.task?.cancel()
+        var slot = AdjacentChapter(destination: target)
+        if case .online(let job, _) = target {
+            if let live = [queuedStream, stream].compactMap({ $0 }).first(where: { $0.chapter.origin == job.id }) {
+                let entry = kind == .prev ? live.chapter.count - 1 : 0
+                if live.book.pages.indices.contains(entry), !live.book.pages[entry].pending, live.hasReadyPage {
+                    slot.state = .loaded(live.chapter, live.book)
+                } else {
+                    slot.state = .loading
+                }
+            } else if let queued = library.queue?.first(where: { $0.id == job.id }) {
+                if let failure = queued.failure {
+                    slot.state = .error(failure)
+                } else if downloadTask != nil {
+                    slot.state = .loading
+                }
+            }
+        }
+        setAdjacentSlot(kind, slot)
+    }
+
+    func preloadNextAfterLoad() {
+        guard let slot = nextAdjacent, case .saved = slot.destination else { return }
+        preloadAdjacent(.next)
+    }
+
+    func preloadNextIfNearEnd() {
+        guard let document, let last = visible.max() ?? (document.pages.indices.contains(page) ? page : nil),
+              document.pages.count - (last + 1) < 5 else { return }
+        syncAdjacent(.next)
+        guard let slot = nextAdjacent else { return }
+        if case .online = slot.destination {
+            guard canAutoPreloadOnline(slot.destination) else { return }
+            if let lastPage = document.pages.last, lastPage.pending { return }
+        }
+        preloadAdjacent(.next)
+    }
+
+    func preloadAdjacent(_ kind: TransitionKind, force: Bool = false) {
+        syncAdjacent(kind)
+        guard var slot = adjacentSlot(kind) else { return }
+        switch slot.state {
+        case .loaded, .loading:
+            return
+        case .error:
+            guard force else { return }
+        case .wait:
+            break
+        }
+
+        switch slot.destination {
+        case .saved(let chapter, _):
+            loadSavedAdjacent(chapter, kind: kind)
         case .online(let job, _):
-            guard library.preferences.downloadAhead != 0, canPrefetch(job.manga),
-                  extensions.api != nil || extensions.runtime.installed else { return }
+            if let saved = library.chapters.first(where: {
+                $0.origin == job.id && FileManager.default.fileExists(atPath: $0.url.path)
+            }) {
+                slot.destination = .saved(saved, previous: kind == .prev)
+                setAdjacentSlot(kind, slot)
+                loadSavedAdjacent(saved, kind: kind)
+                return
+            }
+            if !force && !canAutoPreloadOnline(slot.destination) { return }
+            guard extensions.api != nil || extensions.runtime.installed else {
+                if force {
+                    slot.state = .error("Start the extension helper to load online chapters.")
+                    setAdjacentSlot(kind, slot)
+                }
+                return
+            }
+            let paused = downloadTask == nil && library.queue?.contains(where: { $0.failure == nil }) == true
+            if paused && !force {
+                slot.state = .error("Downloads are paused.")
+                setAdjacentSlot(kind, slot)
+                return
+            }
+            if force {
+                library.queue?.removeAll { $0.id == job.id && $0.failure != nil }
+            } else if let failure = library.queue?.first(where: { $0.id == job.id })?.failure {
+                slot.state = .error(failure)
+                setAdjacentSlot(kind, slot)
+                return
+            }
+            slot.state = .loading
+            setAdjacentSlot(kind, slot)
+            if let live = [queuedStream, stream].compactMap({ $0 }).first(where: { $0.chapter.origin == job.id }) {
+                streamDidUpdate(live)
+                return
+            }
             enqueue(job.manga, chapters: [job.chapter])
+            if force && downloadTask == nil { resumeDownloads() }
         }
     }
 
-    func chapter(_ delta: Int, fromPage: Bool = false) {
+    private func loadSavedAdjacent(_ chapter: Chapter, kind: TransitionKind) {
+        guard var slot = adjacentSlot(kind) else { return }
+        let key = slot.targetKey
+        slot.task?.cancel()
+        slot.state = .loading
+        let work = Task { [weak self] in
+            do {
+                let book = try await Task.detached(priority: .utility) {
+                    let loaded = try chapter.loadDocument()
+                    try Task.checkCancellation()
+                    let previewIndex = kind == .prev ? loaded.pages.count - 1 : 0
+                    if loaded.pages.indices.contains(previewIndex) {
+                        _ = await PageCache.shared.image(for: loaded.pages[previewIndex], limit: 2560)
+                    }
+                    return loaded
+                }.value
+                guard !Task.isCancelled, let self, var currentSlot = self.adjacentSlot(kind),
+                      currentSlot.targetKey == key else { return }
+                currentSlot.task = nil
+                currentSlot.state = .loaded(chapter, book)
+                self.setAdjacentSlot(kind, currentSlot)
+            } catch {
+                guard !Task.isCancelled, let self, var currentSlot = self.adjacentSlot(kind),
+                      currentSlot.targetKey == key else { return }
+                currentSlot.task = nil
+                currentSlot.state = .error(error.localizedDescription)
+                self.setAdjacentSlot(kind, currentSlot)
+            }
+        }
+        slot.task = work
+        setAdjacentSlot(kind, slot)
+    }
+
+    func onTransitionViewed(_ kind: TransitionKind) {
+        syncAdjacent(kind)
+        if let slot = adjacentSlot(kind) {
+            preloadAdjacent(kind)
+            _ = slot
+        } else if kind == .next {
+            if immersive { immersive = false }
+            if let current, current.sourceSeriesKey != nil, sourceRestoreTask == nil, !incognito, !downloadedOnly,
+               extensions.api != nil || extensions.runtime.installed,
+               sourceChapters(for: current.sourceSeriesKey!) == nil {
+                startSourceRestoreIfNeeded(for: current)
+            }
+        }
+    }
+
+    func retryAdjacent(_ kind: TransitionKind) {
+        preloadAdjacent(kind, force: true)
+    }
+
+    func streamDidUpdate(_ live: ChapterStream) {
+        guard let origin = live.chapter.origin else { return }
+        for kind in [TransitionKind.next, .prev] {
+            guard var slot = adjacentSlot(kind), slot.targetKey == origin else { continue }
+            let entry = kind == .prev ? live.chapter.count - 1 : 0
+            guard live.book.pages.indices.contains(entry), !live.book.pages[entry].pending, live.hasReadyPage else {
+                continue
+            }
+            slot.state = .loaded(live.chapter, live.book)
+            setAdjacentSlot(kind, slot)
+        }
+    }
+
+    func adjacentDownloadFinished(_ saved: Chapter) {
+        guard let origin = saved.origin else { return }
+        for kind in [TransitionKind.next, .prev] {
+            guard var slot = adjacentSlot(kind), slot.targetKey == origin else { continue }
+            slot.destination = .saved(saved, previous: kind == .prev)
+            if case .loaded(_, let book) = slot.state, !book.pages.contains(where: \.pending) {
+                slot.state = .loaded(saved, book)
+                setAdjacentSlot(kind, slot)
+            } else {
+                setAdjacentSlot(kind, slot)
+                loadSavedAdjacent(saved, kind: kind)
+            }
+        }
+    }
+
+    func adjacentDownloadFailed(_ origin: URL, message: String) {
+        for kind in [TransitionKind.next, .prev] {
+            guard var slot = adjacentSlot(kind), slot.targetKey == origin else { continue }
+            slot.state = .error(message)
+            setAdjacentSlot(kind, slot)
+        }
+    }
+
+    func adjacentDownloadCancelled(_ origin: URL) {
+        for kind in [TransitionKind.next, .prev] {
+            guard var slot = adjacentSlot(kind), slot.targetKey == origin, slot.state == .loading else { continue }
+            slot.state = .wait
+            setAdjacentSlot(kind, slot)
+        }
+    }
+
+    func adjacentPreloadOrigin() -> URL? {
+        if let next = nextAdjacent, next.state == .loading { return next.targetKey }
+        if let prev = prevAdjacent, prev.state == .loading { return prev.targetKey }
+        return nil
+    }
+
+    func activateAdjacent(_ kind: TransitionKind, atPage targetPage: Int? = nil, keepZoom: Bool) {
+        guard let curr = current, let currBook = document,
+              let slot = adjacentSlot(kind), case .loaded(let target, let targetBook) = slot.state else { return }
+
+        if let live = [queuedStream, stream].compactMap({ $0 }).first(where: { $0.chapter.id == target.id }) {
+            live.adoptIntoReader(in: self)
+        } else if !library.chapters.contains(where: { $0.id == target.id }) {
+            library.add([target])
+        }
+
+        let start = min(max(0, targetPage ?? (kind == .prev ? targetBook.pages.count - 1 : 0)),
+                        max(0, targetBook.pages.count - 1))
+
+        if kind == .next && !incognito && curr.missingPages == nil {
+            edit(curr.id) { chapter in
+                chapter.record(page: currBook.pages.count - 1, count: currBook.pages.count)
+            }
+        }
+        let refreshedCurr = library.chapters.first(where: { $0.id == curr.id }) ?? curr
+
+        if kind == .next {
+            prevAdjacent?.task?.cancel()
+            prevAdjacent = AdjacentChapter(destination: .saved(refreshedCurr, previous: true),
+                                           state: .loaded(refreshedCurr, currBook))
+            nextAdjacent = nil
+        } else {
+            nextAdjacent?.task?.cancel()
+            nextAdjacent = AdjacentChapter(destination: .saved(refreshedCurr, previous: false),
+                                           state: .loaded(refreshedCurr, currBook))
+            prevAdjacent = nil
+        }
+
+        viewerTransition = nil
+        lastTurnDirection = kind == .next ? 1 : -1
+        reloadTask?.cancel()
+        reloadTask = nil
+        document = targetBook
+        active = target.id
+        secondHalf = kind == .prev && targetPage == nil && splits(start)
+        if !keepZoom { zoom = 1 }
+        if kind == .prev { autoplay = false }
+        privatePage = incognito ? start : nil
+
+        edit(target.id) { chapter in
+            let fields = targetBook.metadata
+            if let title = fields["Title"] {
+                chapter.title = fields["Number"].map { "\($0) · \(title)" } ?? title
+            }
+            chapter.author = fields["Writer"] ?? chapter.author
+            chapter.series = fields["Series"] ?? chapter.series
+            chapter.bookmarks = chapter.bookmarks.filter { $0 < targetBook.pages.count }
+            chapter.count = targetBook.pages.count
+            chapter.page = min(chapter.page, chapter.count - 1)
+            if !incognito { chapter.record(page: start, count: chapter.count) }
+        }
+        markLastSpread()
+        syncAdjacentChapters()
+        if let updated = library.chapters.first(where: { $0.id == target.id }) {
+            downloadAhead(after: updated)
+        }
+        preloadNextAfterLoad()
+        preloadNextIfNearEnd()
+    }
+
+    func activateAdjacentFromStrip(chapterID: URL, page index: Int) {
+        if let next = nextAdjacent, case .loaded(let chapter, _) = next.state, chapter.id == chapterID {
+            activateAdjacent(.next, atPage: index, keepZoom: true)
+        } else if let prev = prevAdjacent, case .loaded(let chapter, _) = prev.state, chapter.id == chapterID {
+            activateAdjacent(.prev, atPage: index, keepZoom: true)
+        }
+    }
+
+    func chapter(_ delta: Int) {
         guard !loading else { return }
         guard let next = destination(delta) else {
             autoplay = false
-            if !fromPage { NSSound.beep() }
+            NSSound.beep()
             return
         }
-        changeChapter(to: next, fromPage: fromPage)
-    }
-
-    private func changeChapter(to next: ChapterDestination, fromPage: Bool) {
-        if chapterEnd == .ready { chapterEnd = .stay }
-        if fromPage && readerSettings.transition {
-            autoplay = false
-            proposedChapter = next
-        } else {
-            openChapter(next)
+        let kind: TransitionKind = delta > 0 ? .next : .prev
+        if let slot = adjacentSlot(kind), slot.targetKey == next.targetKey,
+           case .loaded(let target, _) = slot.state {
+            if let live = [queuedStream, stream].compactMap({ $0 }).first(where: { $0.chapter.id == target.id }) {
+                live.adoptIntoReader(in: self)
+            }
         }
+        openChapter(next)
     }
 
     func openChapter(_ destination: ChapterDestination) {
-        proposedChapter = nil
         switch destination {
-        case .saved(let chapter, let previous):
-            open(chapter.id, at: previous ? Int.max : 0, continuing: !previous)
-        case .online(let job, let previous):
+        case .saved(let chapter, _):
+            open(chapter.id, at: 0, continuing: false)
+        case .online(let job, _):
             if let saved = library.chapters.first(where: { $0.origin == job.id }),
                FileManager.default.fileExists(atPath: saved.url.path) {
-                open(saved.id, at: previous ? Int.max : 0, continuing: !previous)
+                open(saved.id, at: 0, continuing: false)
                 return
             }
             if downloadTask == nil && library.queue?.contains(where: { $0.failure == nil }) == true {
@@ -288,8 +656,9 @@ extension LibraryModel {
                 return
             }
             library.queue?.removeAll { $0.id == job.id && $0.failure != nil }
-            waitingForChapter = ChapterRequest(origin: job.id, previous: previous)
+            waitingForChapter = ChapterRequest(origin: job.id, previous: false)
             loading = true
+            autoplay = false
             enqueue(job.manga, chapters: [job.chapter])
             if queuedStream?.chapter.origin == job.id { queuedStream?.presentIfReady(in: self) }
         }

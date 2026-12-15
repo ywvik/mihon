@@ -37,6 +37,7 @@ struct ReaderChapters: View {
                 }
                 .disabled(model.loading)
                 .onAppear { scroll.scrollTo(item.id, anchor: .center) }
+                .onChange(of: item.id) { scroll.scrollTo(item.id, anchor: .center) }
                 .overlay {
                     if matches.isEmpty && !search.isEmpty {
                         ContentUnavailableView {

@@ -96,23 +96,31 @@ final class ReaderModeTests: XCTestCase {
     }
 
     @MainActor
-    func testChapterTransitionSkipsMatchingTitles() throws {
+    func testChapterTransitionSkipsMatchingTitlesAndCalculatesGaps() throws {
         let home = try ScratchFolder()
         let model = LibraryModel(home: home.url)
         var chapters = (1...3).map { Chapter(url: home.url.appendingPathComponent("\($0).cbz")) }
         chapters[1].title = chapters[0].title
         model.library.chapters = chapters
         model.active = chapters[0].id
-        model.readerSettings.transition = true
+        model.document = Document(pages: [Page.placeholder(chapters[0].url)])
+        XCTAssertTrue(model.readerSettings.alwaysShowTransition)
         model.readerSettings.skipDuplicates = true
-        model.chapter(1, fromPage: true)
-        XCTAssertEqual(model.proposedChapter?.id, chapters[2].id)
+        model.turn(1)
+        XCTAssertEqual(model.viewerTransition, .next)
+        XCTAssertEqual(model.chapterTransition(for: .next)?.to?.id, chapters[2].id)
         XCTAssertEqual(model.active, chapters[0].id)
         model.readerSettings.skipDuplicates = false
-        model.chapter(1, fromPage: true)
-        XCTAssertEqual(model.proposedChapter?.id, chapters[1].id)
+        model.syncAdjacentChapters()
+        XCTAssertEqual(model.chapterTransition(for: .next)?.to?.id, chapters[1].id)
         model.close()
-        XCTAssertNil(model.proposedChapter)
+        XCTAssertNil(model.viewerTransition)
+
+        XCTAssertEqual(ChapterTransition.chapterGap(higher: 2, lower: 1), 0)
+        XCTAssertEqual(ChapterTransition.chapterGap(higher: 2.5, lower: 1.5), 0)
+        XCTAssertEqual(ChapterTransition.chapterGap(higher: 4, lower: 1), 2)
+        XCTAssertEqual(ChapterTransition.chapterGap(higher: 1, lower: 4), 0)
+        XCTAssertEqual(ChapterTransition.chapterGap(higher: nil, lower: 1), 0)
     }
 
     @MainActor
@@ -147,7 +155,7 @@ final class ReaderModeTests: XCTestCase {
         let size = CGSize(width: 600, height: 400)
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.titled], backing: .buffered, defer: false)
-        let viewport = ReaderScrollView(model: model, document: book)
+        let viewport = ReaderScrollView(model: model, chapterID: chapter.id, document: book)
         model.readerViewport = viewport
         window.contentView = viewport
         window.alphaValue = 0
@@ -156,8 +164,25 @@ final class ReaderModeTests: XCTestCase {
 
         func show(_ mode: ReadingMode, zoom: Double = 1) {
             model.readerLayout.mode = mode
-            viewport.update(book: book, size: size, layout: model.readerLayout, settings: model.readerSettings,
-                            gap: 0, zoom: zoom, visible: model.visible, secondHalf: false)
+            let info = model.chapterInfo(for: chapter)
+            let snapshot = ReaderSnapshot(
+                currentID: chapter.id,
+                currentBook: book,
+                prevChapter: nil,
+                nextChapter: nil,
+                prevTransition: .prev(from: info, to: nil, state: .wait),
+                nextTransition: .next(from: info, to: nil, state: .wait),
+                viewerTransition: model.viewerTransition,
+                turnDirection: model.lastTurnDirection,
+                size: size,
+                layout: model.readerLayout,
+                settings: model.readerSettings,
+                gap: 0,
+                zoom: zoom,
+                visible: model.visible,
+                secondHalf: false
+            )
+            viewport.update(snapshot: snapshot)
             viewport.layoutSubtreeIfNeeded()
         }
 
@@ -229,8 +254,9 @@ final class ReaderModeTests: XCTestCase {
 
         for mode in [ReadingMode.strip, .gapped] {
             show(mode)
-            try await pan(y: 70, to: CGPoint(x: 0, y: 140))
-            try await pan(y: -70, to: .zero)
+            let originY = viewport.contentView.bounds.minY
+            try await pan(y: 70, to: CGPoint(x: 0, y: originY + 140))
+            try await pan(y: -70, to: CGPoint(x: 0, y: originY))
         }
         show(.leftToRight, zoom: 3)
         try await pan(x: 60, to: CGPoint(x: 120, y: 0))
@@ -257,7 +283,7 @@ final class ReaderModeTests: XCTestCase {
         model.readerLayout.mode = .vertical
         model.readerSettings.paged.wide = .split
         let size = CGSize(width: 800, height: 500)
-        let host = NSHostingView(rootView: ReaderCanvas(model: model, document: book, size: size))
+        let host = NSHostingView(rootView: ReaderCanvas(model: model, item: chapter, document: book, size: size))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.titled], backing: .buffered, defer: false)
         host.sizingOptions = []
@@ -288,28 +314,29 @@ final class ReaderModeTests: XCTestCase {
         model.go(2)
         model.readerLayout.mode = .strip
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(viewport.contentView.bounds.minY, 1680, accuracy: 1)
+        let transitionHeight = ChapterTransition.prev(from: model.chapterInfo(for: chapter), to: nil, state: .wait).estimatedStripHeight
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight + 1680, accuracy: 1)
         model.advance(1)
-        XCTAssertEqual(viewport.contentView.bounds.minY, 2055, accuracy: 1)
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight + 2055, accuracy: 1)
         XCTAssertEqual(model.page, 2)
         model.readerLayout.mode = .gapped
         model.readerSettings.stripGap = 20
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(viewport.contentView.bounds.minY, 1720, accuracy: 1)
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight + 1720, accuracy: 1)
         model.readerSettings.sidePadding = 10
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(viewport.contentView.bounds.minY, 1384, accuracy: 1)
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight + 1384, accuracy: 1)
         model.go(0)
-        XCTAssertEqual(viewport.contentView.bounds.minY, 0, accuracy: 1)
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight, accuracy: 1)
         model.readerSettings.strip.wide = .split
         model.readerSettings.disableZoomOut = true
         model.magnify(0.5)
         XCTAssertEqual(model.zoom, 1)
         host.layoutSubtreeIfNeeded()
         model.go(2)
-        XCTAssertEqual(viewport.contentView.bounds.minY, 960 + 2 * 768 + 3 * 20, accuracy: 1)
+        XCTAssertEqual(viewport.contentView.bounds.minY, transitionHeight + 960 + 2 * 768 + 3 * 20, accuracy: 1)
         model.incognito = true
-        viewport.contentView.scroll(to: CGPoint(x: 0, y: 4500))
+        viewport.contentView.scroll(to: CGPoint(x: 0, y: transitionHeight + 4500))
         viewport.reflectScrolledClipView(viewport.contentView)
         XCTAssertEqual(model.page, 3)
         XCTAssertEqual(model.library.chapters.first?.page, 2)

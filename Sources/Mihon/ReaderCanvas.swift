@@ -1,21 +1,68 @@
 import SwiftUI
 
+struct ReaderSnapshot {
+    let currentID: URL
+    let currentBook: Document
+    let prevChapter: (id: URL, book: Document)?
+    let nextChapter: (id: URL, book: Document)?
+    let prevTransition: ChapterTransition
+    let nextTransition: ChapterTransition
+    let viewerTransition: TransitionKind?
+    let turnDirection: Int
+    let size: CGSize
+    let layout: SeriesLayout
+    let settings: ReaderSettings
+    let gap: Int
+    let zoom: Double
+    let visible: [Int]
+    let secondHalf: Bool
+}
+
 struct ReaderCanvas: NSViewRepresentable {
     let model: LibraryModel
+    let item: Chapter
     let document: Document
     let size: CGSize
 
     func makeNSView(context: Context) -> ReaderScrollView {
-        ReaderScrollView(model: model, document: document)
+        ReaderScrollView(model: model, chapterID: item.id, document: document)
     }
 
     func updateNSView(_ view: ReaderScrollView, context: Context) {
-        // SwiftUI can update the outgoing canvas after mounting the next chapter.
-        guard model.document?.revision == document.revision else { return }
+        // SwiftUI can update an outgoing canvas after opening another chapter.
+        guard model.active == item.id, model.document?.revision == document.revision else { return }
         model.readerViewport = view
-        view.update(book: document, size: size, layout: model.readerLayout, settings: model.readerSettings,
-                    gap: model.library.preferences.gap, zoom: model.zoom,
-                    visible: model.visible, secondHalf: model.secondHalf)
+        let prevLoaded: (URL, Document)? = if let slot = model.prevAdjacent,
+                                              case .loaded(let chapter, let book) = slot.state {
+            (chapter.id, book)
+        } else { nil }
+        let nextLoaded: (URL, Document)? = if let slot = model.nextAdjacent,
+                                              case .loaded(let chapter, let book) = slot.state {
+            (chapter.id, book)
+        } else { nil }
+        let currentInfo = model.chapterInfo(for: item)
+        let prevTransition = model.chapterTransition(for: .prev)
+            ?? .prev(from: currentInfo, to: nil, state: .wait)
+        let nextTransition = model.chapterTransition(for: .next)
+            ?? .next(from: currentInfo, to: nil, state: .wait)
+        let snapshot = ReaderSnapshot(
+            currentID: item.id,
+            currentBook: document,
+            prevChapter: prevLoaded,
+            nextChapter: nextLoaded,
+            prevTransition: prevTransition,
+            nextTransition: nextTransition,
+            viewerTransition: model.viewerTransition,
+            turnDirection: model.lastTurnDirection,
+            size: size,
+            layout: model.readerLayout,
+            settings: model.readerSettings,
+            gap: model.library.preferences.gap,
+            zoom: model.zoom,
+            visible: model.visible,
+            secondHalf: model.secondHalf
+        )
+        view.update(snapshot: snapshot)
     }
 }
 
@@ -55,9 +102,25 @@ private final class PageStack: NSView {
     }
 }
 
-private struct Panel: Hashable {
-    let index: Int
-    let part: PagePart
+private enum CanvasItem: Hashable {
+    case page(chapterID: URL, index: Int, part: PagePart)
+    case transition(TransitionKind, fromID: URL, toID: URL?)
+}
+
+private struct CanvasItemView: View {
+    enum Content {
+        case page(PageView)
+        case transition(ChapterTransitionView)
+    }
+
+    let content: Content
+
+    var body: some View {
+        switch content {
+        case .page(let view): view
+        case .transition(let view): view
+        }
+    }
 }
 
 private extension NSEvent {
@@ -78,14 +141,17 @@ private extension NSEvent {
 
 final class ReaderScrollView: NSScrollView {
     private let model: LibraryModel
-    private var book: Document
+    private var currentChapterID: URL
+    private var books: [URL: Document]
+    private var prevTransition: ChapterTransition?
+    private var nextTransition: ChapterTransition?
     private let stack = PageStack()
-    private var panels = [Panel]()
+    private var items = [CanvasItem]()
     private var frames = [CGRect]()
-    private var hosts = [Panel: NSHostingView<PageView>]()
-    private var rendered = Set<Panel>()
-    private var reachedEnd = false
-    private var cropped = [Panel: CGSize]()
+    private var hosts = [CanvasItem: NSHostingView<CanvasItemView>]()
+    private var cropped = [CanvasItem: CGSize]()
+    private var activeStripItem: CanvasItem?
+    private var lastScrollY: CGFloat = 0
     private var viewport = CGSize.zero
     private var mode = SeriesLayout(Preferences())
     private var settings = ReaderSettings()
@@ -98,9 +164,10 @@ final class ReaderScrollView: NSScrollView {
     private var lastWheel = -Double.infinity
     private var options: PageOptions { settings.options(for: mode.layout) }
 
-    init(model: LibraryModel, document: Document) {
+    init(model: LibraryModel, chapterID: URL, document: Document) {
         self.model = model
-        book = document
+        currentChapterID = chapterID
+        books = [chapterID: document]
         super.init(frame: .zero)
         drawsBackground = false
         automaticallyAdjustsContentInsets = false
@@ -111,92 +178,230 @@ final class ReaderScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(book: Document, size: CGSize, layout: SeriesLayout, settings: ReaderSettings, gap: Int,
-                zoom: Double, visible: [Int], secondHalf: Bool) {
-        guard size.width > 1, size.height > 1 else { return }
-        var updated = self.book.revision != book.revision
-        if updated {
-            let reloaded = self.book.id != book.id
-            updated = reloaded || layout.layout.isStrip
-            for (panel, host) in hosts where reloaded || !book.pages.indices.contains(panel.index)
-                || host.rootView.page != book.pages[panel.index] {
-                updated = true
+    func update(snapshot: ReaderSnapshot) {
+        guard snapshot.size.width > 1, snapshot.size.height > 1 else { return }
+
+        var newBooks: [URL: Document] = [snapshot.currentID: snapshot.currentBook]
+        if let prev = snapshot.prevChapter { newBooks[prev.id] = prev.book }
+        if let next = snapshot.nextChapter { newBooks[next.id] = next.book }
+
+        var pagesChanged = false
+        for (item, host) in hosts {
+            guard case .page(let chapterID, let index, _) = item else { continue }
+            guard let book = newBooks[chapterID], book.pages.indices.contains(index) else {
+                pagesChanged = true
                 host.removeFromSuperview()
-                hosts.removeValue(forKey: panel)
-                rendered.remove(panel)
-                cropped.removeValue(forKey: panel)
+                hosts.removeValue(forKey: item)
+                cropped.removeValue(forKey: item)
+                continue
             }
-            self.book = book
+            if case .page(let pageView) = host.rootView.content, pageView.page != book.pages[index] {
+                pagesChanged = true
+                host.removeFromSuperview()
+                hosts.removeValue(forKey: item)
+                cropped.removeValue(forKey: item)
+            }
         }
-        let newOptions = settings.options(for: layout.layout)
-        let changedMode = mode != layout || options.wide != newOptions.wide ||
+
+        let transitionsChanged = prevTransition != snapshot.prevTransition || nextTransition != snapshot.nextTransition
+        let chapterChanged = currentChapterID != snapshot.currentID
+        let revisionsChanged = books.count != newBooks.count || newBooks.contains { id, book in
+            books[id]?.revision != book.revision
+        }
+        books = newBooks
+        currentChapterID = snapshot.currentID
+        prevTransition = snapshot.prevTransition
+        nextTransition = snapshot.nextTransition
+
+        let newOptions = snapshot.settings.options(for: snapshot.layout.layout)
+        let changedMode = mode != snapshot.layout || options.wide != newOptions.wide ||
             options.flipRotation != newOptions.flipRotation || options.invertSplit != newOptions.invertSplit
         let reset = changedMode || options.crop != newOptions.crop
-        let resize = viewport != size || self.zoom != zoom || self.gap != gap || self.settings != settings
-        if !updated && layout.layout.isStrip && !reset && !resize && !panels.isEmpty { return }
-        let indices = layout.layout.isStrip ? Array(book.pages.indices) : visible
-        let next = indices.flatMap { index -> [Panel] in
-            let parts = PagePart.parts(size: book.pages[index].size, options: newOptions, reversed: layout.reversed)
-            if layout.layout.isStrip { return parts.map { Panel(index: index, part: $0) } }
-            return [Panel(index: index, part: parts[secondHalf ? parts.count - 1 : 0])]
+        let resize = viewport != snapshot.size || self.zoom != snapshot.zoom ||
+            self.gap != snapshot.gap || self.settings != snapshot.settings
+
+        if !snapshot.layout.layout.isStrip { activeStripItem = nil }
+        let nextItems = buildItems(snapshot: snapshot, options: newOptions)
+        let itemsChanged = nextItems != items
+
+        guard pagesChanged || revisionsChanged || transitionsChanged || chapterChanged || reset || resize || itemsChanged else {
+            return
         }
-        guard updated || reset || resize || next != panels else { return }
-        let restart = reset || (next != panels && !updated) || settings.zoomStart != self.settings.zoomStart
+
         if options.crop != newOptions.crop {
             hosts.values.forEach { $0.removeFromSuperview() }
             hosts.removeAll()
-            rendered.removeAll()
         }
-        let pageChanged = !updated && !changedMode && next != panels && !panels.isEmpty
-        if pageChanged && !next.isEmpty && !layout.layout.isStrip && settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+
+        let restart = items.isEmpty || reset || (!snapshot.layout.layout.isStrip && itemsChanged) ||
+            snapshot.settings.zoomStart != self.settings.zoomStart
+        let animateTurn = !changedMode && itemsChanged && !items.isEmpty && !snapshot.layout.layout.isStrip &&
+            snapshot.settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animateTurn {
             let transition = CATransition()
-            let forward = next[0].index == panels[0].index ? secondHalf : next[0].index > panels[0].index
+            let forward = snapshot.turnDirection > 0
             transition.type = .push
-            if layout.layout == .vertical {
+            if snapshot.layout.layout == .vertical {
                 transition.subtype = forward ? .fromBottom : .fromTop
             } else {
-                transition.subtype = forward == layout.reversed ? .fromLeft : .fromRight
+                transition.subtype = forward == snapshot.layout.reversed ? .fromLeft : .fromRight
             }
             transition.duration = 0.21
             transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             stack.layer?.add(transition, forKey: "page")
         }
-        mode = layout
-        self.settings = settings
-        self.gap = gap
-        self.zoom = zoom
-        viewport = size
-        panels = next
-        arrange(restart: restart)
+
+        let oldItems = items
+        let oldFrames = frames
+        mode = snapshot.layout
+        self.settings = snapshot.settings
+        self.gap = snapshot.gap
+        self.zoom = snapshot.zoom
+        viewport = snapshot.size
+        items = nextItems
+        arrange(restart: restart, oldItems: oldItems, oldFrames: oldFrames, refreshTransitions: transitionsChanged || resize)
     }
 
-    private func arrange(restart: Bool) {
-        guard !panels.isEmpty else { return }
+    private func buildItems(snapshot: ReaderSnapshot, options: PageOptions) -> [CanvasItem] {
+        if snapshot.layout.layout.isStrip {
+            let viewingTransition: Bool
+            if case .transition = activeStripItem { viewingTransition = true } else { viewingTransition = false }
+            let forceTransition = snapshot.settings.alwaysShowTransition || viewingTransition
+
+            var list = [CanvasItem]()
+            if let prev = snapshot.prevChapter {
+                appendStripPanels(chapterID: prev.id, book: prev.book, options: options,
+                                  reversed: snapshot.layout.reversed, to: &list)
+            }
+            if snapshot.prevTransition.gap > 0 || forceTransition || snapshot.prevChapter == nil {
+                list.append(.transition(.prev, fromID: snapshot.prevTransition.from.id,
+                                        toID: snapshot.prevTransition.to?.id))
+            }
+            appendStripPanels(chapterID: snapshot.currentID, book: snapshot.currentBook, options: options,
+                              reversed: snapshot.layout.reversed, to: &list)
+            if snapshot.nextTransition.gap > 0 || forceTransition || snapshot.nextChapter == nil {
+                list.append(.transition(.next, fromID: snapshot.nextTransition.from.id,
+                                        toID: snapshot.nextTransition.to?.id))
+            }
+            if let next = snapshot.nextChapter {
+                appendStripPanels(chapterID: next.id, book: next.book, options: options,
+                                  reversed: snapshot.layout.reversed, to: &list)
+            }
+            return list
+        }
+
+        if let kind = snapshot.viewerTransition {
+            let transition = kind == .prev ? snapshot.prevTransition : snapshot.nextTransition
+            return [.transition(kind, fromID: transition.from.id, toID: transition.to?.id)]
+        }
+
+        return snapshot.visible.compactMap { index -> CanvasItem? in
+            guard snapshot.currentBook.pages.indices.contains(index) else { return nil }
+            let parts = PagePart.parts(size: snapshot.currentBook.pages[index].size, options: options,
+                                       reversed: snapshot.layout.reversed)
+            return .page(chapterID: snapshot.currentID, index: index,
+                         part: parts[snapshot.secondHalf ? parts.count - 1 : 0])
+        }
+    }
+
+    private func appendStripPanels(chapterID: URL, book: Document, options: PageOptions, reversed: Bool,
+                                   to list: inout [CanvasItem]) {
+        for index in book.pages.indices {
+            let parts = PagePart.parts(size: book.pages[index].size, options: options, reversed: reversed)
+            for part in parts {
+                list.append(.page(chapterID: chapterID, index: index, part: part))
+            }
+        }
+    }
+
+    private func matchingRow(for oldItem: CanvasItem, in newItems: [CanvasItem]) -> Int? {
+        if let exact = newItems.firstIndex(of: oldItem) { return exact }
+        if case .transition(let kind, let fromID, let toID) = oldItem, let toID {
+            let swapped: TransitionKind = kind == .next ? .prev : .next
+            return newItems.firstIndex(of: .transition(swapped, fromID: toID, toID: fromID))
+        }
+        return nil
+    }
+
+    private func anchorForStrip(oldBounds: CGRect, oldItems: [CanvasItem], oldFrames: [CGRect]) -> (oldRow: Int, newRow: Int)? {
+        guard let first = oldFrames.firstIndex(where: { $0.maxY > oldBounds.minY }) else { return nil }
+        if let match = matchingRow(for: oldItems[first], in: items) {
+            return (first, match)
+        }
+        var row = first + 1
+        while row < oldFrames.count && oldFrames[row].minY < oldBounds.maxY {
+            if let match = matchingRow(for: oldItems[row], in: items) {
+                return (row, match)
+            }
+            row += 1
+        }
+        return nil
+    }
+
+    private func transitionData(for kind: TransitionKind) -> ChapterTransition? {
+        kind == .prev ? prevTransition : nextTransition
+    }
+
+    private func pageSize(for item: CanvasItem) -> CGSize {
+        if options.crop, let size = cropped[item] { return size }
+        guard case .page(let chapterID, let index, let part) = item,
+              let book = books[chapterID], book.pages.indices.contains(index) else {
+            return CGSize(width: 2, height: 3)
+        }
+        return part.size(book.pages[index].size)
+    }
+
+    private func arrange(restart: Bool, oldItems: [CanvasItem]? = nil, oldFrames: [CGRect]? = nil,
+                         refreshTransitions: Bool = false) {
+        guard !items.isEmpty else { return }
         changing = true
         defer { changing = false }
+
         let old = contentView.bounds
         let oldWidth = stack.frame.width
-        let anchor = restart ? nil : frames.firstIndex { $0.maxY > old.minY }
-        let offset = anchor.map { (old.minY - frames[$0].minY) / frames[$0].height } ?? 0
-        let dimensions = panels.map { panel in
-            if options.crop, let size = cropped[panel] { return size }
-            return panel.part.size(book.pages[panel.index].size)
-        }
-        let ratios = dimensions.map { $0.width / $0.height }
-        let width = viewport.width, height = viewport.height
+        let anchorItems = oldItems ?? items
+        let anchorFrames = oldFrames ?? frames
+        let stripAnchor = !restart && mode.layout.isStrip
+            ? anchorForStrip(oldBounds: old, oldItems: anchorItems, oldFrames: anchorFrames)
+            : nil
+
+        let width = viewport.width
+        let height = viewport.height
+
         if mode.layout.isStrip {
             let fraction = 1 - CGFloat(min(25, max(0, settings.sidePadding))) / 50
             let stripWidth = max(1, width * fraction * zoom)
+            let contentWidth = max(width, stripWidth)
             let spacing = mode.layout == .strip ? 0 : max(1, settings.stripGap)
             var top: CGFloat = 0
-            frames = ratios.map { ratio in
-                let frame = CGRect(x: max(0, (width - stripWidth) / 2), y: top,
-                                   width: stripWidth, height: stripWidth / ratio)
-                top = frame.maxY + CGFloat(spacing)
-                return frame
+            frames = items.enumerated().map { idx, item in
+                switch item {
+                case .page:
+                    let size = pageSize(for: item)
+                    let ratio = max(0.01, size.width / max(1, size.height))
+                    let frame = CGRect(x: max(0, (contentWidth - stripWidth) / 2), y: top,
+                                       width: stripWidth, height: stripWidth / ratio)
+                    let nextIsTransition: Bool
+                    if items.indices.contains(idx + 1), case .transition = items[idx + 1] {
+                        nextIsTransition = true
+                    } else {
+                        nextIsTransition = false
+                    }
+                    top = frame.maxY + (nextIsTransition ? 0 : CGFloat(spacing))
+                    return frame
+                case .transition(let kind, _, _):
+                    let transitionHeight = transitionData(for: kind)?.estimatedStripHeight ?? 420
+                    let frame = CGRect(x: 0, y: top, width: contentWidth, height: transitionHeight)
+                    top = frame.maxY
+                    return frame
+                }
             }
+        } else if items.count == 1, case .transition = items[0] {
+            frames = [CGRect(origin: .zero, size: viewport)]
         } else {
-            let spacing = panels.count == 1 ? 0 : CGFloat(gap)
+            let dimensions = items.map(pageSize(for:))
+            let ratios = dimensions.map { $0.width / max(1, $0.height) }
+            let spacing = items.count == 1 ? 0 : CGFloat(gap)
             let fitWidth = max(1, width - spacing) / ratios.reduce(0, +)
             let fit = min(height, fitWidth)
             let wide = ratios.count == 1 && ratios[0] > 1
@@ -208,7 +413,9 @@ final class ReaderScrollView: NSScrollView {
             case .smart: (width > height) == (ratios.reduce(0, +) > 1) ? fit : max(height, fitWidth)
             }
             let scaled = max(1, pageHeight * zoom)
-            let widths = ratios.map { mode.scale == .stretch ? max(1, width - spacing) * zoom / CGFloat(panels.count) : scaled * $0 }
+            let widths = ratios.map {
+                mode.scale == .stretch ? max(1, width - spacing) * zoom / CGFloat(items.count) : scaled * $0
+            }
             var x = max(0, (width - widths.reduce(0, +) - spacing) / 2)
             frames = widths.map { pageWidth in
                 let frame = CGRect(x: x, y: max(0, (height - scaled) / 2), width: pageWidth, height: scaled)
@@ -216,8 +423,11 @@ final class ReaderScrollView: NSScrollView {
                 return frame
             }
         }
+
         guard let extent = frames.last else { return }
-        stack.setFrameSize(CGSize(width: max(width, extent.maxX), height: max(height, extent.maxY)))
+        let totalWidth = max(width, frames.map(\.maxX).max() ?? extent.maxX)
+        stack.setFrameSize(CGSize(width: totalWidth, height: max(height, extent.maxY)))
+
         let excess = max(0, stack.frame.width - width)
         let start: CGFloat = switch settings.zoomStart {
         case .right: excess
@@ -225,16 +435,46 @@ final class ReaderScrollView: NSScrollView {
         case .center: excess / 2
         case .automatic: mode.reversed ? excess : 0
         }
-        let index = panels.firstIndex { $0.index == model.page } ?? 0
-        var target = CGPoint(x: mode.layout.isStrip ? excess / 2 : start, y: mode.layout.isStrip ? frames[index].minY : 0)
-        if let anchor, frames.indices.contains(anchor) {
+
+        let currentRow = items.firstIndex { item in
+            if case .page(let chapterID, let index, _) = item {
+                return chapterID == currentChapterID && index == model.page
+            }
+            return false
+        } ?? 0
+
+        var target = CGPoint(
+            x: mode.layout.isStrip ? excess / 2 : start,
+            y: mode.layout.isStrip ? frames[currentRow].minY : 0
+        )
+
+        if let (oldRow, newRow) = stripAnchor {
+            let oldFrame = anchorFrames[oldRow]
+            let newFrame = frames[newRow]
+            if abs(oldFrame.height - newFrame.height) < 0.5 {
+                target.y = newFrame.minY + (old.minY - oldFrame.minY)
+            } else {
+                let offset = (old.minY - oldFrame.minY) / max(1, oldFrame.height)
+                target.y = newFrame.minY + offset * newFrame.height
+            }
+            if oldWidth > old.width, excess > 0 {
+                target.x = old.midX * stack.frame.width / oldWidth - width / 2
+            }
+        } else if !restart && !mode.layout.isStrip, let anchor = anchorFrames.firstIndex(where: { $0.maxY > old.minY }),
+                  frames.indices.contains(anchor) {
+            let offset = (old.minY - anchorFrames[anchor].minY) / max(1, anchorFrames[anchor].height)
             target.y = frames[anchor].minY + offset * frames[anchor].height
             if oldWidth > old.width, excess > 0 {
                 target.x = old.midX * stack.frame.width / oldWidth - width / 2
             }
         }
+
         position(target)
-        refreshPages()
+        lastScrollY = contentView.bounds.minY
+        if restart && mode.layout.isStrip && items.indices.contains(currentRow) {
+            activeStripItem = items[currentRow]
+        }
+        refreshPages(forceTransitions: refreshTransitions)
     }
 
     private func position(_ target: CGPoint) {
@@ -244,9 +484,17 @@ final class ReaderScrollView: NSScrollView {
     }
 
     func jump(to index: Int) {
-        guard mode.layout.isStrip, let row = panels.firstIndex(where: { $0.index == index }) else { return }
+        guard mode.layout.isStrip,
+              let row = items.firstIndex(where: { item in
+                  if case .page(let chapterID, let pageIndex, _) = item {
+                      return chapterID == currentChapterID && pageIndex == index
+                  }
+                  return false
+              }) else { return }
         changing = true
         position(CGPoint(x: contentView.bounds.minX, y: frames[row].minY))
+        lastScrollY = contentView.bounds.minY
+        activeStripItem = items[row]
         changing = false
         refreshPages()
     }
@@ -262,7 +510,7 @@ final class ReaderScrollView: NSScrollView {
         return low
     }
 
-    private func refreshPages() {
+    private func refreshPages(forceTransitions: Bool = false) {
         let visible = CGRect(origin: contentView.bounds.origin, size: viewport).insetBy(dx: 0, dy: -viewport.height / 2)
         let rows: Range<Int>
         if mode.layout.isStrip {
@@ -273,58 +521,66 @@ final class ReaderScrollView: NSScrollView {
         } else {
             rows = frames.indices
         }
-        let needed = Set(rows.map { panels[$0] })
-        for (panel, host) in hosts where !needed.contains(panel) {
+
+        let needed = Set(rows.map { items[$0] })
+        for (item, host) in hosts where !needed.contains(item) {
             host.removeFromSuperview()
-            hosts.removeValue(forKey: panel)
-            rendered.remove(panel)
+            hosts.removeValue(forKey: item)
         }
+
         for row in rows {
-            let panel = panels[row]
+            let item = items[row]
             let frame = frames[row]
-            if hosts[panel]?.frame == frame { continue }
-            let view = PageView(model: model, page: book.pages[panel.index], index: panel.index,
-                                frame: frame.size, part: panel.part, crop: options.crop) { [weak self] size in
-                guard let self else { return }
-                self.rendered.insert(panel)
-                self.updateChapterEnd()
-                guard self.options.crop, self.cropped[panel] == nil else { return }
-                self.cropped[panel] = size
-                self.arrange(restart: false)
+            switch item {
+            case .page(let chapterID, let index, let part):
+                if hosts[item]?.frame == frame { continue }
+                guard let book = books[chapterID], book.pages.indices.contains(index) else { continue }
+                let pageView = PageView(
+                    model: model,
+                    chapterID: chapterID,
+                    page: book.pages[index],
+                    index: index,
+                    frame: frame.size,
+                    part: part,
+                    crop: options.crop
+                ) { [weak self] size in
+                    guard let self, self.options.crop, self.cropped[item] == nil else { return }
+                    self.cropped[item] = size
+                    self.arrange(restart: false)
+                }
+                let root = CanvasItemView(content: .page(pageView))
+                if let host = hosts[item] {
+                    host.rootView = root
+                    host.frame = frame
+                } else {
+                    let host = NSHostingView(rootView: root)
+                    host.sizingOptions = []
+                    host.frame = frame
+                    stack.addSubview(host)
+                    hosts[item] = host
+                }
+            case .transition(let kind, _, _):
+                if !forceTransitions, hosts[item]?.frame == frame { continue }
+                guard let transition = transitionData(for: kind) else { continue }
+                let transitionView = ChapterTransitionView(
+                    transition: transition,
+                    background: settings.background,
+                    paddedHorizontally: mode.layout.isStrip ? 32 : 64
+                ) { [weak model] in
+                    model?.retryAdjacent(kind)
+                }
+                let root = CanvasItemView(content: .transition(transitionView))
+                if let host = hosts[item] {
+                    host.rootView = root
+                    host.frame = frame
+                } else {
+                    let host = NSHostingView(rootView: root)
+                    host.sizingOptions = []
+                    host.frame = frame
+                    stack.addSubview(host)
+                    hosts[item] = host
+                }
             }
-            if let host = hosts[panel] {
-                host.rootView = view
-                host.frame = frame
-            } else {
-                let host = NSHostingView(rootView: view)
-                host.sizingOptions = []
-                host.frame = frame
-                stack.addSubview(host)
-                hosts[panel] = host
-            }
-        }
-        updateChapterEnd()
-    }
-
-    private var showsChapterEnd: Bool {
-        let bounds = contentView.bounds
-        guard bounds.maxY >= stack.frame.height - 0.5, let last = book.pages.last,
-              let part = PagePart.parts(size: last.size, options: options, reversed: mode.reversed).last,
-              rendered.contains(Panel(index: book.pages.count - 1, part: part)) else { return false }
-        if mode.layout.isStrip { return true }
-        guard panels.allSatisfy(rendered.contains) else { return false }
-        return mode.reversed ? bounds.minX <= 0.5 : bounds.maxX >= stack.frame.width - 0.5
-    }
-
-    private func updateChapterEnd() {
-        let finished = showsChapterEnd
-        guard finished != reachedEnd else { return }
-        reachedEnd = finished
-        // Layout runs inside a SwiftUI view update. Publish the new position afterwards.
-        Task { @MainActor [weak self] in
-            guard let self, model.readerViewport === self, model.document?.id == book.id else { return }
-            if !finished { model.chapterEnd = .reading }
-            else if model.chapterEnd == .reading { model.chapterEnd = .ready }
         }
     }
 
@@ -332,13 +588,43 @@ final class ReaderScrollView: NSScrollView {
         super.reflectScrolledClipView(clipView)
         guard !changing, !frames.isEmpty, clipView.bounds.size == viewport else { return }
         refreshPages()
-        guard mode.layout.isStrip else { return }
+        guard mode.layout.isStrip, model.readerViewport === self else { return }
+
         let bounds = clipView.bounds
-        // A sliver of the next page should not advance saved progress.
+        let dy = bounds.minY - lastScrollY
+        lastScrollY = bounds.minY
+
+        if dy < 0 {
+            let first = firstRow(endingAfter: bounds.minY + 0.5)
+            if items.indices.contains(first),
+               case .transition(.prev, _, let toID) = items[first], toID != nil {
+                model.preloadAdjacent(.prev)
+            }
+        }
+
+        // Matches Android WebtoonLayoutManager.findLastEndVisibleItemPosition().
         let bottom = firstRow(endingAfter: bounds.maxY + 0.5)
         let tall = frames.indices.contains(bottom) && frames[bottom].minY <= bounds.minY + 0.5
-        let index = panels[tall ? bottom : max(0, bottom - 1)].index
-        if model.page != index, model.readerViewport === self { model.recordPage(index) }
+        let activeRow = tall ? bottom : max(0, bottom - 1)
+        guard items.indices.contains(activeRow) else { return }
+        let item = items[activeRow]
+        let changedItem = activeStripItem != item
+        activeStripItem = item
+
+        switch item {
+        case .page(let chapterID, let index, _):
+            if chapterID == model.active {
+                if model.page != index { model.recordPage(index) }
+            } else if chapterID == model.nextAdjacent?.state.chapter?.id, dy >= 0 {
+                model.activateAdjacentFromStrip(chapterID: chapterID, page: index)
+            } else if chapterID == model.prevAdjacent?.state.chapter?.id, dy <= 0 {
+                model.activateAdjacentFromStrip(chapterID: chapterID, page: index)
+            }
+        case .transition(let kind, _, _):
+            if changedItem {
+                model.onTransitionViewed(kind)
+            }
+        }
     }
 
     func tap(_ point: CGPoint) {
@@ -373,12 +659,12 @@ final class ReaderScrollView: NSScrollView {
         return true
     }
 
-    var atStripEnd: Bool {
-        mode.layout.isStrip && !frames.isEmpty && contentView.bounds.maxY >= stack.frame.height - 0.5
-    }
-
     override func scrollWheel(with input: NSEvent) {
         let event = input.readerScrollEvent
+        if mode.layout.isStrip {
+            super.scrollWheel(with: event)
+            return
+        }
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
         let horizontal = abs(dx) > abs(dy)
         let delta = horizontal ? -dx : -dy
@@ -391,19 +677,6 @@ final class ReaderScrollView: NSScrollView {
         }
         lastWheel = now
         if wheelTurned { return }
-        if mode.layout.isStrip {
-            // Only a fresh downward gesture can cross a chapter boundary.
-            if wheelPanning || !atStripEnd || horizontal || delta <= 0 || !event.momentumPhase.isEmpty {
-                if delta != 0 { wheelPanning = true }
-                super.scrollWheel(with: event)
-                return
-            }
-            wheelDistance += delta
-            guard !precise || wheelDistance >= 35 else { return }
-            wheelTurned = true
-            model.advance(1)
-            return
-        }
         let offset = horizontal ? contentView.bounds.minX : contentView.bounds.minY
         let limit = horizontal ? stack.frame.width - viewport.width : stack.frame.height - viewport.height
         let canPan = delta < 0 ? offset > 0.5 : offset < limit - 0.5

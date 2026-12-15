@@ -86,19 +86,22 @@ final class LibraryModel {
     var stream: ChapterStream?
     var active: URL?
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
-    var chapterEnd = ChapterEnd.reading
+    var readerSession = UUID()
+    var prevAdjacent: AdjacentChapter?
+    var nextAdjacent: AdjacentChapter?
+    var viewerTransition: TransitionKind?
+    var lastTurnDirection = 1
+    var sourceRestoreTask: Task<Void, Never>?
     var readerSource: (manga: OnlineManga, chapters: [OnlineChapter])?
     var secondHalf = false
-    var proposedChapter: ChapterDestination?
     var waitingForChapter: ChapterRequest?
     var queuedStream: ChapterStream?
-    @ObservationIgnored var preparedChapter: (id: URL, task: Task<Document, Error>)?
     var zoom = 1.0
     var immersive = false
     var incognito = false {
         didSet { privatePage = nil }
     }
-    private var privatePage: Int?
+    var privatePage: Int?
     var showStatistics = false
     var downloadedOnly = false
     var autoplay = false
@@ -368,11 +371,18 @@ final class LibraryModel {
 
     func open(_ id: URL, at position: Int? = nil, image: URL? = nil, continuing: Bool = false) {
         guard let item = library.chapters.first(where: { $0.id == id }) else { return }
-        proposedChapter = nil
+        let preloaded: Document? = [nextAdjacent, prevAdjacent].compactMap { slot -> Document? in
+            guard let slot, case .loaded(let chapter, let book) = slot.state, chapter.id == id else { return nil }
+            return book
+        }.first
+        prevAdjacent?.task?.cancel()
+        nextAdjacent?.task?.cancel()
+        prevAdjacent = nil
+        nextAdjacent = nil
+        sourceRestoreTask?.cancel()
+        sourceRestoreTask = nil
+        viewerTransition = nil
         waitingForChapter = nil
-        let prepared = preparedChapter
-        preparedChapter = nil
-        if prepared?.id != id { prepared?.task.cancel() }
         reloadTask?.cancel()
         reloadTask = nil
         loadTask?.cancel()
@@ -381,7 +391,8 @@ final class LibraryModel {
         func present(_ book: Document) {
             if active != id { readerViewport = nil }
             if readerSource?.manga.seriesKey != item.onlineSeries { readerSource = nil }
-            chapterEnd = position == Int.max ? .stay : .reading
+            readerSession = UUID()
+            viewerTransition = nil
             document = book
             active = id
             secondHalf = false
@@ -402,20 +413,24 @@ final class LibraryModel {
                 if !incognito { chapter.record(page: start, count: chapter.count) }
             }
             markLastSpread()
+            syncAdjacentChapters()
+            startSourceRestoreIfNeeded(for: item)
             downloadAhead(after: item)
+            preloadNextAfterLoad()
+            preloadNextIfNearEnd()
         }
         if let live = [stream, queuedStream].compactMap({ $0 }).first(where: { $0.chapter.id == id && $0.presented }) {
             present(live.book)
             loading = false
             return
         }
+        if let preloaded {
+            present(preloaded)
+            loading = false
+            return
+        }
         loadTask = Task {
-            let work: Task<Document, Error>
-            if let prepared, prepared.id == id {
-                work = prepared.task
-            } else {
-                work = Task.detached(priority: .userInitiated) { try item.loadDocument() }
-            }
+            let work = Task.detached(priority: .userInitiated) { try item.loadDocument() }
             do {
                 let book = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled else { return }
@@ -446,17 +461,20 @@ final class LibraryModel {
     }
 
     func close() {
-        preparedChapter?.task.cancel()
-        preparedChapter = nil
+        prevAdjacent?.task?.cancel()
+        nextAdjacent?.task?.cancel()
+        prevAdjacent = nil
+        nextAdjacent = nil
+        sourceRestoreTask?.cancel()
+        sourceRestoreTask = nil
+        viewerTransition = nil
         waitingForChapter = nil
         reloadTask?.cancel()
         reloadTask = nil
         loadTask?.cancel()
         loading = false
-        proposedChapter = nil
         privatePage = nil
         active = nil
-        chapterEnd = .reading
         readerSource = nil
         readerViewport = nil
         document = nil
@@ -468,6 +486,7 @@ final class LibraryModel {
 
     func go(_ index: Int, second: Bool = false) {
         guard let document, document.pages.indices.contains(index) else { return }
+        viewerTransition = nil
         secondHalf = second
         readerViewport?.jump(to: index)
         recordPage(index)
@@ -475,15 +494,19 @@ final class LibraryModel {
 
     func recordPage(_ index: Int) {
         guard let active, let document, document.pages.indices.contains(index) else { return }
-        if incognito { privatePage = index; return }
+        if incognito {
+            privatePage = index
+            preloadNextIfNearEnd()
+            return
+        }
         edit(active) { $0.record(page: index, count: document.pages.count) }
         markLastSpread()
+        preloadNextIfNearEnd()
     }
 
     func markLastSpread() {
         guard !incognito, let active, let count = document?.pages.count, visible.contains(count - 1) else { return }
         if current?.missingPages == nil { edit(active) { $0.completed = true } }
-        prepareNextChapter()
     }
 
     func arrow(right: Bool, skipChapter: Bool) {
@@ -498,12 +521,14 @@ final class LibraryModel {
 
     func advance(_ delta: Int) {
         guard !loading else { return }
-        if delta > 0 && readerViewport?.atStripEnd == true, let count = document?.pages.count {
-            if page != count - 1 { recordPage(count - 1) }
-            chapter(1, fromPage: true)
-        } else if readerViewport?.pan(delta) != true {
-            turn(delta)
+        if readerLayout.layout.isStrip {
+            if readerViewport?.pan(delta) != true && delta > 0 && nextAdjacent == nil {
+                autoplay = false
+            }
+            return
         }
+        if viewerTransition == nil && readerViewport?.pan(delta) == true { return }
+        turn(delta)
     }
 
     func splits(_ index: Int) -> Bool {
@@ -514,13 +539,54 @@ final class LibraryModel {
     }
 
     func turn(_ delta: Int) {
-        guard !loading else { return }
+        guard !loading, let document else { return }
+        lastTurnDirection = delta > 0 ? 1 : -1
+        if let transition = viewerTransition {
+            switch (transition, delta > 0) {
+            case (.next, false):
+                viewerTransition = nil
+                let last = document.pages.count - 1
+                secondHalf = splits(last)
+                if page != last { recordPage(last) }
+            case (.next, true):
+                if nextAdjacent?.state.isLoaded == true {
+                    activateAdjacent(.next, keepZoom: false)
+                } else if nextAdjacent != nil {
+                    preloadAdjacent(.next, force: true)
+                } else {
+                    autoplay = false
+                }
+            case (.prev, true):
+                viewerTransition = nil
+                secondHalf = false
+                if page != 0 { recordPage(0) }
+            case (.prev, false):
+                if prevAdjacent?.state.isLoaded == true {
+                    activateAdjacent(.prev, keepZoom: false)
+                } else if prevAdjacent != nil {
+                    preloadAdjacent(.prev, force: true)
+                }
+            }
+            return
+        }
+
         if splits(page), secondHalf == (delta < 0) {
             secondHalf.toggle()
         } else if let next = spreads.turn(from: page, by: delta) {
             go(next, second: delta < 0 && splits(next))
         } else {
-            chapter(delta, fromPage: true)
+            let kind: TransitionKind = delta > 0 ? .next : .prev
+            syncAdjacentChapters()
+            let loaded = adjacentSlot(kind)?.state.isLoaded == true
+            let gap = chapterTransition(for: kind)?.gap ?? 0
+            let showTransition = readerSettings.alwaysShowTransition || gap > 0 || !loaded
+            if showTransition {
+                viewerTransition = kind
+                onTransitionViewed(kind)
+                if kind == .next && adjacentSlot(.next) == nil { autoplay = false }
+            } else {
+                activateAdjacent(kind, keepZoom: false)
+            }
         }
     }
 

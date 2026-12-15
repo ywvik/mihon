@@ -371,14 +371,14 @@ final class ExtensionTests: XCTestCase {
         item.completed = true
         model.library.add([item])
         model.active = item.id
-        model.chapterEnd = .ready
+        model.document = Document(pages: [Page](repeating: Page.placeholder(folder), count: 2))
         model.downloadedOnly = true
         try await model.restoreReaderSource(for: item)
         XCTAssertNil(model.readerSource)
-        XCTAssertNil(model.automaticNextChapter)
+        XCTAssertNil(model.chapterTransition(for: .next)?.to)
         model.downloadedOnly = false
         try await model.restoreReaderSource(for: item)
-        XCTAssertEqual(model.automaticNextChapter?.origin, manga.origin(for: latest))
+        XCTAssertEqual(model.chapterTransition(for: .next)?.to?.id, manga.origin(for: latest))
         let saved = try XCTUnwrap(Library.read(model.library.backup()).chapters.first)
         XCTAssertEqual(saved.onlineSeries, manga.seriesKey)
         XCTAssertEqual(saved.chapterLink, first.url)
@@ -391,28 +391,26 @@ final class ExtensionTests: XCTestCase {
         last.origin = manga.origin(for: latest)
         model.library.add([last])
         model.active = last.id
-        model.chapterEnd = .ready
+        model.document = Document(pages: [Page.placeholder(lastFolder)])
         try await model.restoreReaderSource(for: last)
-        XCTAssertNil(model.automaticNextChapter)
-        XCTAssertEqual(model.chapterEndMessage, "You’re on the latest chapter")
+        XCTAssertNil(model.nextAdjacent)
+        XCTAssertNil(model.chapterTransition(for: .next)?.to)
         model.close()
     }
 
     @MainActor
-    func testNextChapterQueuesOnceForManualAndAutomaticReading() async throws {
+    func testNextChapterPreloadsWithinLastPagesAndTransitionsSeamlessly() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
         let client = ExtensionAPI(port: 39702, password: "test", configuration: config)
         let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
         let first = OnlineChapter(id: 0, index: 1, name: "Zero", pageCount: 2, scanlator: nil, url: "/zero")
         let second = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
-        for action in ["stay", "advance", "automatic", "cancel", "close"] {
+        for action in ["stay", "advance", "skipTransition", "close"] {
             let home = try ScratchFolder()
             let model = LibraryModel(home: home.url)
             try await model.extensions.reload(client)
-            if action != "automatic" {
-                model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
-            }
+            model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
             var current = Chapter(url: home.url.appendingPathComponent("Zero"), series: manga.title)
             current.count = 2
             current.onlineSeries = manga.seriesKey
@@ -421,35 +419,41 @@ final class ExtensionTests: XCTestCase {
             model.library.add([current])
             model.active = current.id
             model.document = Document(pages: [Page](repeating: Page(file: current.id, size: CGSize(width: 10, height: 20)), count: 2))
+            model.syncAdjacentChapters()
             model.library.preferences.downloadAhead = 0
             model.go(1)
-            model.chapterEnd = .ready
-            try await model.restoreReaderSource(for: current)
-            XCTAssertNil(model.automaticNextChapter)
             XCTAssertNil(model.library.queue)
+            XCTAssertTrue(model.chapterTransition(for: .next)?.manualLoad == true)
             model.library.preferences.downloadAhead = nil
-            try await model.restoreReaderSource(for: current)
-            model.markLastSpread()
-            model.markLastSpread()
+            model.preloadNextIfNearEnd()
+            model.preloadNextIfNearEnd()
             XCTAssertEqual(model.library.queue?.map(\.id), [manga.origin(for: second)])
             XCTAssertEqual(model.active, current.id)
-            if action == "automatic" {
-                XCTAssertEqual(model.automaticNextChapter?.origin, manga.origin(for: second))
-                model.continueReading(to: manga.origin(for: second))
-                XCTAssertTrue(model.loading)
-            } else if action != "stay" {
-                model.advance(1)
-                XCTAssertTrue(model.loading)
-                if action == "cancel" { model.cancelChapterWait() }
-                if action == "close" { model.close() }
+            if action == "close" {
+                model.close()
+            } else {
+                await model.downloadTask?.value
+                for _ in 0..<100 where model.nextAdjacent?.state.isLoaded != true {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                XCTAssertTrue(model.nextAdjacent?.state.isLoaded == true)
+                if action == "advance" {
+                    model.advance(1)
+                    XCTAssertEqual(model.viewerTransition, .next)
+                    model.advance(1)
+                    XCTAssertNil(model.viewerTransition)
+                } else if action == "skipTransition" {
+                    model.readerSettings.alwaysShowTransition = false
+                    model.advance(1)
+                    XCTAssertNil(model.viewerTransition)
+                }
             }
             await model.downloadTask?.value
             XCTAssertNil(model.error)
-            XCTAssertNil(model.waitingForChapter)
             XCTAssertFalse(model.loading)
             XCTAssertEqual(model.library.chapters.count, 2)
             XCTAssertEqual(model.library.queue?.count, 0)
-            if action == "advance" || action == "automatic" {
+            if action == "advance" || action == "skipTransition" {
                 XCTAssertEqual(model.current?.origin, manga.origin(for: second))
                 XCTAssertEqual(model.page, 0)
                 XCTAssertNotNil(model.document?.pages.first?.render(limit: 32))
@@ -463,7 +467,7 @@ final class ExtensionTests: XCTestCase {
     }
 
     @MainActor
-    func testPreviousOnlineChapterOpensAtLastPageAndStopsAutoplay() async throws {
+    func testPreviousOnlineChapterPreloadsOnTransitionAndOpensAtLastPage() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
         let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
@@ -480,17 +484,21 @@ final class ExtensionTests: XCTestCase {
         current.chapterLink = second.url
         model.library.add([current])
         model.active = current.id
+        model.document = Document(pages: [Page](repeating: Page(file: current.id, size: CGSize(width: 10, height: 20)), count: 2))
+        model.syncAdjacentChapters()
         model.autoplay = true
-        model.readerSettings.transition = true
-        model.chapter(-1, fromPage: true)
-        let previous = try XCTUnwrap(model.proposedChapter)
-        XCTAssertEqual(previous.id, manga.origin(for: first))
         XCTAssertNil(model.library.queue)
-        model.openChapter(previous)
+        model.turn(-1)
+        XCTAssertEqual(model.viewerTransition, .prev)
+        XCTAssertEqual(model.chapterTransition(for: .prev)?.to?.id, manga.origin(for: first))
         await model.downloadTask?.value
+        for _ in 0..<100 where model.prevAdjacent?.state.isLoaded != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        model.turn(-1)
         XCTAssertNil(model.error)
         XCTAssertFalse(model.autoplay)
-        XCTAssertNil(model.waitingForChapter)
+        XCTAssertNil(model.viewerTransition)
         XCTAssertEqual(model.current?.origin, manga.origin(for: first))
         XCTAssertEqual(model.page, 7)
         XCTAssertEqual(model.destination(1)?.id, current.id)
@@ -527,6 +535,28 @@ final class ExtensionTests: XCTestCase {
         XCTAssertNotNil(model.library.queue?.first?.failure)
         XCTAssertEqual(model.active, item.id)
         XCTAssertEqual(model.page, 1)
+
+        let currentOnline = OnlineChapter(id: 0, index: 1, name: "Current", pageCount: 2, scanlator: nil, url: "/current")
+        model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [stale, currentOnline]))
+        model.edit(item.id) {
+            $0.onlineSeries = manga.seriesKey
+            $0.chapterLink = currentOnline.url
+            $0.origin = manga.origin(for: currentOnline)
+        }
+        model.document = Document(pages: [Page](repeating: Page(file: item.id, size: CGSize(width: 10, height: 20)), count: 2))
+        model.syncAdjacentChapters()
+        if case .error = model.chapterTransition(for: .next)?.state {
+            // Expected error propagated from failed queue job.
+        } else {
+            XCTFail("Expected transition error state for failed next chapter")
+        }
+        model.retryAdjacent(.next)
+        await model.downloadTask?.value
+        if case .error = model.chapterTransition(for: .next)?.state {
+            // Still errored after retrying stale chapter.
+        } else {
+            XCTFail("Expected transition error state after retrying stale chapter")
+        }
     }
 
     @MainActor

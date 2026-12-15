@@ -304,7 +304,8 @@ final class ExtensionCenter {
             else { model.queuedStream = nil }
         }
         let request = model.chapterRequest(for: saved)
-        let start = request?.startPage(for: saved) ?? saved.page
+        let prevPreload = saved.origin != nil && model.prevAdjacent?.targetKey == saved.origin
+        let start = request?.startPage(for: saved) ?? (prevPreload ? saved.count - 1 : saved.page)
         let missing = try await api.download(chapter, manga: title.id, folder: folder, start: start,
                                              pageReady: { index, page in
             stream.receive(page, at: index, in: model)
