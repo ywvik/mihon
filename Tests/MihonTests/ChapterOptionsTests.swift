@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Mihon
 
@@ -121,5 +122,125 @@ final class ChapterOptionsTests: XCTestCase {
         XCTAssertEqual(model.library.queue?.map(\.chapter.id), [2, 4, 5, 6, 7, 8])
         XCTAssertNil(model.downloadTask)
         XCTAssertTrue(model.downloadCandidates(manga, chapters: [items[1]], choice: .all).isEmpty)
+    }
+
+    func testOnlineMangaMetadataDecodesOptionalFields() throws {
+        let minimal = Data("""
+            {"id":1,"title":"Minimal","author":null,"description":null,"sourceId":"1","url":"/m"}
+            """.utf8)
+        let decodedMinimal = try JSONDecoder().decode(OnlineManga.self, from: minimal)
+        XCTAssertNil(decodedMinimal.artist)
+        XCTAssertNil(decodedMinimal.statusLabel)
+        XCTAssertNil(decodedMinimal.webURL)
+
+        let full = Data("""
+            {"id":2,"title":"Full","author":"Writer","artist":"Artist","description":"Summary",
+             "status":"ONGOING","genre":["Action","Fantasy"],"realUrl":"https://example.com/full",
+             "sourceId":"1","url":"/full"}
+            """.utf8)
+        let decodedFull = try JSONDecoder().decode(OnlineManga.self, from: full)
+        XCTAssertEqual(decodedFull.artist, "Artist")
+        XCTAssertEqual(decodedFull.statusLabel, "Ongoing")
+        XCTAssertEqual(decodedFull.statusSymbol, "clock")
+        XCTAssertEqual(decodedFull.genre, ["Action", "Fantasy"])
+        XCTAssertEqual(decodedFull.webURL?.absoluteString, "https://example.com/full")
+    }
+
+    @MainActor
+    func testMangaChapterPageInteractions() async throws {
+        _ = NSApplication.shared
+        let scratch = try ScratchFolder()
+        let model = LibraryModel(home: scratch.url)
+        let series = OnlineManga(
+            id: 42,
+            title: "Test Series",
+            author: "Author",
+            description: "First line of a longer story summary.",
+            sourceId: "101",
+            url: "/series",
+            artist: "Artist",
+            status: "ONGOING",
+            genre: ["Action", "Fantasy"],
+            realUrl: "https://example.com/series"
+        )
+        let items = [chapter(2, number: 2), chapter(1, number: 1)]
+
+        var followed = false
+        var refreshed = false
+        var webOpened = false
+        var searchedTag: String?
+
+        let root = ChapterList(
+            model: model,
+            manga: series,
+            chapters: items,
+            sourceName: "Sample Source",
+            backLabel: "Sample Source",
+            onBack: {},
+            onRefresh: { refreshed = true },
+            onOpenWeb: { webOpened = true },
+            onFollow: { followed.toggle() },
+            onTracking: {},
+            onTagSearch: { searchedTag = $0 }
+        )
+
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 820, height: 680),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        func findFocusRings(_ view: NSView) -> [NSView] {
+            var rings = [NSView]()
+            if String(describing: type(of: view)).contains("FocusRingView") { rings.append(view) }
+            for subview in view.subviews { rings += findFocusRings(subview) }
+            return rings
+        }
+
+        func click(_ point: NSPoint) async throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ))
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            if let leftover = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01),
+                                              inMode: .default, dequeue: true) {
+                window.sendEvent(leftover)
+            }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+
+        let rings = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let actionRings = rings.filter { $0.width > 150 && $0.width < 220 && $0.height > 30 && $0.height < 60 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertEqual(actionRings.count, 4)
+        try await click(NSPoint(x: actionRings[0].midX, y: actionRings[0].midY))
+        XCTAssertTrue(followed)
+        try await click(NSPoint(x: actionRings[2].midX, y: actionRings[2].midY))
+        XCTAssertTrue(webOpened)
+        try await click(NSPoint(x: actionRings[3].midX, y: actionRings[3].midY))
+        XCTAssertTrue(refreshed)
+
+        let chip = try XCTUnwrap(rings.first { $0.width > 40 && $0.width < 100 && $0.height >= 16 && $0.height <= 26 && $0.minY > 300 && $0.minY < 500 })
+        try await click(NSPoint(x: chip.midX, y: chip.midY))
+        XCTAssertEqual(searchedTag, "Action")
+
+        let downloadButton = try XCTUnwrap(rings.first { $0.width == 28 && $0.height == 28 && $0.minX > 750 })
+        try await click(NSPoint(x: downloadButton.midX, y: downloadButton.midY))
+        XCTAssertEqual(model.library.queue?.count, 1)
+
+        let fab = rings.first { $0.minX > 650 && $0.minY < 60 && $0.width >= 70 && $0.height >= 30 }
+        XCTAssertNotNil(fab)
     }
 }

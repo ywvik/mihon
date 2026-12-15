@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Condensed the Mac interface and redesigned the manga chapter screen to match Android Mihon, with a blurred cover header, author/status/genre metadata, quick action row, clean clickable chapter rows with a single download indicator, multi-select bottom bar, and a floating Start/Resume button.
 - Fixed sidebar buttons (Library, Browse, Catalogs and More) not responding when clicked and enlarged click targets for floating reader and extension buttons.
 - Redesigned the Mac interface with a native macOS sidebar, unified Liquid Glass toolbar and floating reader controls, hover states, instant cached covers and background library saving for faster scrolling and navigation.
 - Paged reading now supports interactive swipe and click-drag page turns with Android’s transition animations (Basic, Page flip, Stack, Cube, Fade and None) in Reader Settings, with smooth animation across chapter transitions and no spinner flash on prefetched pages.

@@ -6,7 +6,7 @@ struct LibraryView: View {
     @State private var newCategory = ""
     @State private var removing: Chapter?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
-    @AppStorage("coverSize") private var coverSize = 166.0
+    @AppStorage("coverSize") private var coverSize = 148.0
     @AppStorage("listStyle") private var listStyle = false
 
     private var subtitleText: String {
@@ -31,13 +31,13 @@ struct LibraryView: View {
         let collectionShelf = !browsing && ![.browse, .more].contains(model.shelf)
         return NavigationSplitView(columnVisibility: $columnVisibility) {
             LibraryNavigation(model: model)
-                .navigationSplitViewColumnWidth(min: 185, ideal: 215, max: 260)
+                .navigationSplitViewColumnWidth(min: 165, ideal: 192, max: 230)
         } detail: {
             NavigationStack {
                 detail
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(browsing ? "Browse" : model.selectedSeries?.lastPathComponent ?? model.shelf.title)
+            .navigationTitle(browsing ? (model.extensions.title?.title ?? model.extensions.source?.name ?? "Browse") : model.selectedSeries?.lastPathComponent ?? model.shelf.title)
             .navigationSubtitle(subtitleText)
             .overlay(alignment: .bottomTrailing) {
                 if let status = model.status, !status.isEmpty {
@@ -178,8 +178,8 @@ struct LibraryView: View {
                 if !follows.isEmpty {
                     FollowingView(model: model, entries: follows)
                     if !items.isEmpty {
-                        Text("On This Mac").font(.title2.bold())
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
+                        Text("On This Mac").font(.title3.bold())
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
                     }
                 }
                 let list = listStyle || model.selectedSeries != nil || model.shelf == .bookmarks
@@ -197,7 +197,7 @@ struct LibraryView: View {
                     } else {
                         ForEach(items) { item in chapterEntry(item, list: list) }
                     }
-                }.padding(.horizontal, 24).padding(.vertical, list ? 8 : 20)
+                }.padding(.horizontal, 18).padding(.vertical, list ? 6 : 14)
             }.id(model.shelf)
         }
     }

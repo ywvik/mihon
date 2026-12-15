@@ -76,15 +76,15 @@ struct ReadingShelf: View {
     let items: [Chapter]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Button { model.shelf = .current } label: {
                 HStack(spacing: 6) {
-                    Text("Continue Reading").font(.title2.bold())
-                    Image(systemName: "chevron.right").font(.headline.weight(.bold)).foregroundStyle(.tertiary)
+                    Text("Continue Reading").font(.title3.bold())
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).foregroundStyle(.tertiary)
                 }
-            }.buttonStyle(.plain).padding(.horizontal, 24)
+            }.buttonStyle(.plain).padding(.horizontal, 18)
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
+                LazyHStack(spacing: 12) {
                     ForEach(items) { item in
                         ContinueCard(model: model, item: item)
                     }
@@ -92,12 +92,12 @@ struct ReadingShelf: View {
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, 24, for: .scrollContent)
-            Divider().padding(.horizontal, 24).padding(.top, 4)
+            .contentMargins(.horizontal, 18, for: .scrollContent)
+            Divider().padding(.horizontal, 18).padding(.top, 2)
             if model.matchingSeries.isEmpty {
-                Text("All Manga").font(.title2.bold()).padding(.horizontal, 24)
+                Text("All Manga").font(.title3.bold()).padding(.horizontal, 18)
             }
-        }.padding(.top, 16)
+        }.padding(.top, 12)
     }
 }
 
@@ -108,27 +108,27 @@ private struct ContinueCard: View {
 
     var body: some View {
         Button { model.open(item.id) } label: {
-            HStack(spacing: 14) {
-                MangaCover(model: model, item: item).frame(width: 72)
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 12) {
+                MangaCover(model: model, item: item).frame(width: 60)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(item.series.isEmpty ? item.title : item.series)
-                        .font(.headline).lineLimit(2)
+                        .font(.subheadline.weight(.semibold)).lineLimit(2)
                     if !item.series.isEmpty {
-                        Text(item.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Text(item.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 4)
                     ProgressView(value: item.progress)
                         .progressViewStyle(.linear)
                         .controlSize(.small)
                     Text("Page \(item.page + 1) of \(item.count)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }.frame(width: 176, height: 96, alignment: .leading)
+                        .font(.caption2).foregroundStyle(.secondary)
+                }.frame(width: 162, height: 82, alignment: .leading)
                 Image(systemName: "play.circle.fill")
-                    .font(.system(size: 26))
+                    .font(.system(size: 22))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.tint)
             }
-            .padding(14)
+            .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(hovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))

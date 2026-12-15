@@ -247,10 +247,14 @@ final class ExtensionCenter {
         title = manga
         chapters = []
         run("Loading chapters…") {
+            async let detailFetch = try? api.mangaDetail(manga.id)
             let items = try await api.chapters(manga.id)
+            let updated = await detailFetch ?? manga
             try Task.checkCancellation()
+            let resolved = updated.seriesKey == manga.seriesKey ? updated : manga
+            self.title = resolved
             self.chapters = items
-            model?.updateSeries(manga, chapters: items)
+            model?.updateSeries(resolved, chapters: items)
         }
     }
 

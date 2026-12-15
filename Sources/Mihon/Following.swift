@@ -152,71 +152,50 @@ struct SeriesDetail: View {
     @State private var category = ""
     @State private var tracking = false
     @State private var searching = false
+    @State private var showingWebsite = false
+    @State private var showOptions = false
     @AppStorage(ContentFilter.key) private var contentFilter = ContentFilter.initial
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let current = model.library.subscriptions?[entry.id] ?? entry
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(entry.manga.title).font(.title2.bold()).lineLimit(1)
-                if entry.source != entry.manga.title { Text(entry.source).foregroundStyle(.secondary) }
-                Spacer()
-                if model.extensions.busy { ProgressView().controlSize(.small) }
-                if current.manga.id >= 0 {
-                    Button("Tracking…") {
-                        model.extensions.run("Starting tracking…") {
-                            _ = try await model.extensions.connect()
-                            tracking = true
-                        }
-                    }.disabled(model.extensions.busy)
-                }
-                Button { model.checkUpdates(only: entry.id) } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(model.extensions.busy).help("Refresh chapters")
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            DisclosureGroup("Notes and options") {
-                VStack(alignment: .leading) {
-                    TextField("Personal notes", text: Binding(get: { current.notes }, set: {
-                        model.library.subscriptions?[entry.id]?.notes = $0
-                    }), axis: .vertical).lineLimit(2...5)
-                    HStack {
-                        TextField("Category", text: $category)
-                        Button("Add") {
-                            model.library.subscriptions?[entry.id]?.categories.insert(category.trimmingCharacters(in: .whitespaces))
-                            category = ""
-                        }.disabled(category.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Menu("Categories (\(current.categories.count))") {
-                            ForEach(model.categories, id: \.self) { name in
-                                Toggle(name, isOn: Binding(get: { current.categories.contains(name) }, set: { enabled in
-                                    if enabled { model.library.subscriptions?[entry.id]?.categories.insert(name) }
-                                    else { model.library.subscriptions?[entry.id]?.categories.remove(name) }
-                                }))
-                            }
-                        }.fixedSize().disabled(model.categories.isEmpty)
-                    }
-                    HStack {
-                        Toggle("Download new chapters automatically", isOn: Binding(get: { current.autoDownload }, set: {
-                            model.library.subscriptions?[entry.id]?.autoDownload = $0
-                        }))
-                        Spacer()
-                        Button("Change Source…") {
-                            model.extensions.run("Starting extensions…") {
-                                _ = try await model.extensions.connect()
-                                searching = true
-                            }
-                        }.disabled(model.extensions.busy)
-                        Button("Stop Following…", role: .destructive) { confirming = true }
-                    }
-                }.textFieldStyle(.roundedBorder)
-            }
+        VStack(spacing: 0) {
             if current.manga.id < 0 {
-                Text("Refresh to reconnect this Android series, or choose Change Source under Notes and options.")
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    Text("Refresh to reconnect this Android series, or choose Change Source in Library Options.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.quaternary.opacity(0.4))
+                Divider()
             }
-            ChapterList(model: model, manga: current.manga, chapters: current.chapters)
-        }.padding(20).frame(width: 640, height: 510)
+            ChapterList(
+                model: model,
+                manga: current.manga,
+                chapters: current.chapters,
+                sourceName: entry.source == entry.manga.title ? "" : entry.source,
+                onDone: { dismiss() },
+                onRefresh: { model.checkUpdates(only: entry.id) },
+                onOpenWeb: current.manga.webURL != nil ? { showingWebsite = true } : nil,
+                onFollow: { showOptions = true },
+                onTracking: current.manga.id >= 0 ? {
+                    model.extensions.run("Starting tracking…") {
+                        _ = try await model.extensions.connect()
+                        tracking = true
+                    }
+                } : nil
+            )
+        }
+        .frame(width: 700, height: 580)
+        .sheet(isPresented: $showOptions) { libraryOptions(current) }
+        .sheet(isPresented: $showingWebsite) {
+            if let url = current.manga.webURL { SourceWebsite(url: url) }
+        }
         .sheet(isPresented: $tracking) {
             if let api = model.extensions.api { TrackingView(api: api, manga: current.manga) }
         }
@@ -239,5 +218,55 @@ struct SeriesDetail: View {
             model.extensions.error = nil
         })) { Button("OK", role: .cancel) {} } message: { Text(model.extensions.error ?? "") }
         .onDisappear { model.library.subscriptions?[entry.id]?.pending.removeAll() }
+    }
+
+    private func libraryOptions(_ current: FollowedSeries) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Library Options").font(.headline)
+                Spacer()
+                Button("Done") { showOptions = false }.keyboardShortcut(.defaultAction)
+            }
+            TextField("Personal notes", text: Binding(get: { current.notes }, set: {
+                model.library.subscriptions?[entry.id]?.notes = $0
+            }), axis: .vertical)
+                .lineLimit(2...5)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                TextField("New category", text: $category).textFieldStyle(.roundedBorder)
+                Button("Add") {
+                    model.library.subscriptions?[entry.id]?.categories.insert(category.trimmingCharacters(in: .whitespaces))
+                    category = ""
+                }.disabled(category.trimmingCharacters(in: .whitespaces).isEmpty)
+                Menu("Categories (\(current.categories.count))") {
+                    ForEach(model.categories, id: \.self) { name in
+                        Toggle(name, isOn: Binding(get: { current.categories.contains(name) }, set: { enabled in
+                            if enabled { model.library.subscriptions?[entry.id]?.categories.insert(name) }
+                            else { model.library.subscriptions?[entry.id]?.categories.remove(name) }
+                        }))
+                    }
+                }.fixedSize().disabled(model.categories.isEmpty)
+            }
+            Toggle("Download new chapters automatically", isOn: Binding(get: { current.autoDownload }, set: {
+                model.library.subscriptions?[entry.id]?.autoDownload = $0
+            }))
+            Divider()
+            HStack {
+                Button("Change Source…") {
+                    showOptions = false
+                    model.extensions.run("Starting extensions…") {
+                        _ = try await model.extensions.connect()
+                        searching = true
+                    }
+                }.disabled(model.extensions.busy)
+                Spacer()
+                Button("Stop Following…", role: .destructive) {
+                    showOptions = false
+                    confirming = true
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
     }
 }

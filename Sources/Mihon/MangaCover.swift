@@ -176,7 +176,7 @@ struct MangaCover: View {
 }
 
 struct MangaGrid<Content: View>: View {
-    @AppStorage("coverSize") private var coverSize = 166.0
+    @AppStorage("coverSize") private var coverSize = 148.0
     var list = false
     @ViewBuilder let content: () -> Content
 
@@ -184,8 +184,8 @@ struct MangaGrid<Content: View>: View {
         if list {
             LazyVStack(spacing: 2, content: content)
         } else {
-            let size = GridItem.Size.adaptive(minimum: coverSize, maximum: coverSize * 1.45)
-            LazyVGrid(columns: [GridItem(size, spacing: 20, alignment: .top)], spacing: 24, content: content)
+            let size = GridItem.Size.adaptive(minimum: coverSize, maximum: coverSize * 1.4)
+            LazyVGrid(columns: [GridItem(size, spacing: 14, alignment: .top)], spacing: 18, content: content)
         }
     }
 }

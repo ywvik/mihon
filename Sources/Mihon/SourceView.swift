@@ -6,75 +6,103 @@ struct SourceView: View {
     let source: MangaSource
     let api: ExtensionAPI
     @State private var showingWebsite = false
+    @State private var tracking = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Button {
-                    if center.title != nil { center.title = nil }
-                    else { center.backToSources() }
-                } label: {
-                    let back = center.title?.title == source.name ? "Back" : source.name
-                    Label(center.title == nil ? "Sources" : back, systemImage: "chevron.left")
-                }.keyboardShortcut("[")
-                if let title = center.title {
-                    Text(title.title).font(.headline).lineLimit(1)
-                    Spacer()
-                    if let entry = model.library.subscriptions?[title.seriesKey] {
-                        Button("Following") { model.seriesDetail = entry }
-                            .buttonStyle(.bordered)
-                    } else {
-                        Button("Follow") {
+        Group {
+            if let title = center.title {
+                let webTarget = title.webURL ?? (center.sourceFailure == nil ? source.website : nil)
+                ChapterList(
+                    model: model,
+                    manga: title,
+                    chapters: center.chapters,
+                    sourceName: source.name,
+                    backLabel: title.title == source.name ? "Back" : source.name,
+                    onBack: { center.title = nil },
+                    onRefresh: { center.select(title, in: model) },
+                    onOpenWeb: webTarget != nil ? { showingWebsite = true } : nil,
+                    onFollow: {
+                        if let entry = model.library.subscriptions?[title.seriesKey] {
+                            model.seriesDetail = entry
+                        } else {
                             model.library.follow(FollowedSeries(manga: title, source: source.name, chapters: center.chapters))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(center.chapters.isEmpty)
+                    },
+                    onTracking: { tracking = true },
+                    onTagSearch: { tag in
+                        center.title = nil
+                        center.search = tag
+                        center.fetch()
                     }
-                    Button { center.select(title, in: model) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh chapters")
-                } else {
-                    Text(source.name).font(.headline).lineLimit(1)
-                    Spacer()
-                    if source.supportsLatest {
-                        Picker("Browse", selection: $center.latest) {
-                            Text("Popular").tag(false)
-                            Text("Latest").tag(true)
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize().onChange(of: center.latest) {
-                            center.search = ""
-                            center.fetch()
-                        }
-                    }
-                    if source.isConfigurable {
-                        Button {
-                            center.run("Loading settings…") { center.preferences = try await api.preferences(source) }
-                        } label: { Label("Settings", systemImage: "gearshape") }
-                    }
-                }
-                if source.website != nil && center.sourceFailure == nil {
-                    Button { showingWebsite = true } label: { Image(systemName: "globe") }
-                        .help("Open the source website")
+                )
+                .id(title.seriesKey)
+            } else {
+                VStack(spacing: 0) {
+                    sourceHeader
+                    Divider()
+                    titles
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                 }
             }
-            if let title = center.title {
-                ChapterList(model: model, manga: title, chapters: center.chapters).id(title.seriesKey)
-            }
-            else { titles }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
         .sheet(isPresented: $showingWebsite) {
-            if let url = source.website { SourceWebsite(url: url) }
+            if let url = center.title?.webURL ?? source.website { SourceWebsite(url: url) }
+        }
+        .sheet(isPresented: $tracking) {
+            if let title = center.title { TrackingView(api: api, manga: title) }
         }
         .sheet(isPresented: Binding(get: { center.preferences != nil }, set: { if !$0 { center.preferences = nil } })) {
             SourcePreferencesView(center: center, source: source)
         }
     }
 
+    private var sourceHeader: some View {
+        HStack(spacing: 10) {
+            Button { center.backToSources() } label: {
+                Label("Sources", systemImage: "chevron.left")
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut("[")
+            Text(source.name).font(.headline).lineLimit(1)
+            Spacer()
+            if source.supportsLatest {
+                Picker("Browse", selection: $center.latest) {
+                    Text("Popular").tag(false)
+                    Text("Latest").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: center.latest) {
+                    center.search = ""
+                    center.fetch()
+                }
+            }
+            if source.isConfigurable {
+                Button {
+                    center.run("Loading settings…") { center.preferences = try await api.preferences(source) }
+                } label: { Image(systemName: "gearshape") }
+                .buttonStyle(.borderless)
+                .help("Source settings")
+            }
+            if source.website != nil && center.sourceFailure == nil {
+                Button { showingWebsite = true } label: { Image(systemName: "globe") }
+                    .buttonStyle(.borderless)
+                    .help("Open the source website")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+    }
+
     private var titles: some View {
         let visible = model.library.browseResults(center.results)
-        return VStack {
-            HStack {
+        return VStack(spacing: 10) {
+            HStack(spacing: 8) {
                 TextField("Search \(source.name)", text: $center.search)
-                    .textFieldStyle(.roundedBorder).onSubmit { center.fetch() }
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { center.fetch() }
                 Button("Search") { center.fetch() }
                 Toggle("Hide library entries", isOn: $model.library.hideFollowed)
                 if !center.search.isEmpty {
@@ -88,7 +116,7 @@ struct SourceView: View {
                                    title: manga.title, subtitle: manga.author ?? "", caption: "",
                                    open: { center.select(manga, in: model) }) {}
                     }
-                }.padding(.vertical, 10)
+                }.padding(.vertical, 8)
                 if visible.isEmpty && !center.results.isEmpty {
                     ContentUnavailableView {
                         Label("Already in your library", systemImage: "books.vertical")
@@ -115,5 +143,4 @@ struct SourceView: View {
             }
         }
     }
-
 }

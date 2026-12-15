@@ -83,6 +83,40 @@ struct OnlineManga: Identifiable, Codable {
     let description: String?
     let sourceId: String
     let url: String
+    var artist: String? = nil
+    var status: String? = nil
+    var genre: [String]? = nil
+    var realUrl: String? = nil
+
+    var statusLabel: String? {
+        switch status?.uppercased() {
+        case "ONGOING": "Ongoing"
+        case "COMPLETED": "Completed"
+        case "LICENSED": "Licensed"
+        case "PUBLISHING_FINISHED": "Publishing finished"
+        case "CANCELLED": "Cancelled"
+        case "ON_HIATUS": "On hiatus"
+        default: nil
+        }
+    }
+
+    var statusSymbol: String {
+        switch status?.uppercased() {
+        case "ONGOING": "clock"
+        case "COMPLETED": "checkmark.circle"
+        case "LICENSED": "doc.text"
+        case "PUBLISHING_FINISHED": "checkmark.seal"
+        case "CANCELLED": "xmark.circle"
+        case "ON_HIATUS": "pause.circle"
+        default: "questionmark.circle"
+        }
+    }
+
+    var webURL: URL? {
+        guard let realUrl, let parsed = URL(string: realUrl),
+              ["http", "https"].contains(parsed.scheme?.lowercased()) else { return nil }
+        return parsed
+    }
 }
 
 struct OnlineChapter: Identifiable, Codable {
@@ -246,6 +280,11 @@ struct ExtensionAPI {
             throw ReadingError("No exact match. Choose Change Source to reconnect manually.")
         }
         return found
+    }
+
+    func mangaDetail(_ id: Int, onlineFetch: Bool = true) async throws -> OnlineManga {
+        let data = try await request("v1/manga/\(id)", query: [.init(name: "onlineFetch", value: String(onlineFetch))])
+        return try JSONDecoder().decode(OnlineManga.self, from: data)
     }
 
     func refresh(_ manga: OnlineManga) async throws -> [OnlineChapter] {

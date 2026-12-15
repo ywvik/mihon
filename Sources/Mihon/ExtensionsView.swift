@@ -94,7 +94,9 @@ struct ExtensionsView: View {
 
     private func browse(_ api: ExtensionAPI) -> some View {
         VStack(spacing: 0) {
-            if center.section != .stores { browseHeader(api) }
+            if center.section != .stores && !(center.section == .sources && center.source != nil) {
+                browseHeader(api)
+            }
             Group {
                 switch center.section {
                 case .extensions: packages(api)
@@ -172,8 +174,8 @@ struct ExtensionsView: View {
                 .help("More options").accessibilityLabel("More options")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
         .popover(isPresented: $showFilters, arrowEdge: .bottom) { filters }
         Divider()
     }
