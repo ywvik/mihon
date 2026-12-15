@@ -64,8 +64,8 @@ struct LibraryView: View {
                     if model.selectedSeries == nil && model.shelf != .bookmarks {
                         ToolbarItem {
                             Picker("View", selection: $listStyle) {
-                                Image(systemName: "square.grid.2x2").tag(false).help("Grid")
-                                Image(systemName: "list.bullet").tag(true).help("List")
+                                Image(systemName: "square.grid.2x2").help("Grid").tag(false)
+                                Image(systemName: "list.bullet").help("List").tag(true)
                             }.pickerStyle(.segmented).labelsHidden()
                         }
                     }
@@ -220,6 +220,7 @@ struct LibraryView: View {
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .liquidGlass(in: Capsule(), tint: .black.opacity(0.48))
                     .environment(\.colorScheme, .dark)
+                    .allowsHitTesting(false)
             }
             Button { model.open(next.id, at: remaining.isEmpty ? 0 : nil) } label: {
                 Label(next.title, systemImage: "play.fill").font(.callout).lineLimit(1)
@@ -247,6 +248,7 @@ struct LibraryView: View {
                     .foregroundStyle(item.favorite ? .pink : .white)
                     .frame(width: 28, height: 28)
                     .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                    .contentShape(Circle())
                     .environment(\.colorScheme, .dark)
             }.buttonStyle(.plain).help(item.favorite ? "Remove from favorites" : "Favorite")
             if let removeHistory {
@@ -256,6 +258,7 @@ struct LibraryView: View {
                         .foregroundStyle(.white)
                         .frame(width: 28, height: 28)
                         .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                        .contentShape(Circle())
                         .environment(\.colorScheme, .dark)
                 }.buttonStyle(.plain).help("Remove from History")
             } else if list {

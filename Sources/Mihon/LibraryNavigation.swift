@@ -3,27 +3,29 @@ import SwiftUI
 struct LibraryNavigation: View {
     @Bindable var model: LibraryModel
 
-    private var selection: Binding<Shelf?> {
+    private var selection: Binding<Shelf> {
         Binding(
             get: { model.shelf },
-            set: { newValue in
-                guard let shelf = newValue else { return }
-                if shelf == .extensions {
-                    model.extensions.backToSources()
-                    model.extensions.section = .sources
-                }
-                model.shelf = shelf
-                model.selectedSeries = nil
-            }
+            set: { select($0) }
         )
+    }
+
+    private func select(_ shelf: Shelf) {
+        if shelf == .extensions {
+            model.extensions.backToSources()
+            model.extensions.section = .sources
+        }
+        model.shelf = shelf
+        model.selectedSeries = nil
     }
 
     var body: some View {
         let collections = [Shelf.current, .updates, .history, .favorites, .bookmarks].filter(model.inSidebar)
+        let libraryShelves = [Shelf.library] + collections
+        let discoverShelves: [Shelf] = [.extensions] + (model.inSidebar(.browse) ? [.browse] : []) + [.more]
         List(selection: selection) {
             Section("Library") {
-                sidebarRow(.library)
-                ForEach(collections, id: \.self) { shelf in
+                ForEach(libraryShelves, id: \.self) { shelf in
                     sidebarRow(shelf)
                 }
             }
@@ -37,11 +39,9 @@ struct LibraryNavigation: View {
             }
 
             Section("Discover") {
-                sidebarRow(.extensions)
-                if model.inSidebar(.browse) {
-                    sidebarRow(.browse)
+                ForEach(discoverShelves, id: \.self) { shelf in
+                    sidebarRow(shelf)
                 }
-                sidebarRow(.more)
             }
         }
         .listStyle(.sidebar)
@@ -66,10 +66,9 @@ struct LibraryNavigation: View {
     }
 
     private func sidebarRow(_ shelf: Shelf) -> some View {
-        let count = model.badge(for: shelf)
-        return Label(shelf.title, systemImage: shelf.icon)
+        Label(shelf.title, systemImage: shelf.icon)
+            .badge(model.badge(for: shelf))
             .tag(shelf)
-            .badge(count)
     }
 }
 

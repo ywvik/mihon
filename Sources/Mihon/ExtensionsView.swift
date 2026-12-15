@@ -311,7 +311,9 @@ struct ExtensionsView: View {
                 openButton(item)
                 Button("Uninstall") { confirm(item, .uninstall) }
             } else {
-                Button { confirm(item, .install) } label: { Image(systemName: "arrow.down.to.line").font(.title3) }
+                Button { confirm(item, .install) } label: {
+                    Image(systemName: "arrow.down.to.line").font(.title3).frame(width: 30, height: 30).contentShape(Circle())
+                }
                     .buttonStyle(.plain).help("Install \(item.name)").accessibilityLabel("Install \(item.name)")
             }
         }.padding(.vertical, 9)
@@ -345,8 +347,12 @@ struct ExtensionsView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if language.isEmpty && filter.isEmpty {
                     Text("Other").font(.callout.bold()).foregroundStyle(.secondary)
-                    Button { model.choose() } label: { Label("Local source", systemImage: "folder") }
-                    Button { model.shelf = .browse } label: { Label("Catalogs", systemImage: "globe") }
+                    Button { model.choose() } label: {
+                        Label("Local source", systemImage: "folder").padding(.vertical, 4).contentShape(Rectangle())
+                    }
+                    Button { model.shelf = .browse } label: {
+                        Label("Catalogs", systemImage: "globe").padding(.vertical, 4).contentShape(Rectangle())
+                    }
                 }
                 if visibleSources.isEmpty {
                     if !center.sources.isEmpty {
@@ -376,7 +382,10 @@ struct ExtensionsView: View {
                                 var updated = pins
                                 if !updated.insert(source.id).inserted { updated.remove(source.id) }
                                 model.library.pinnedSources = updated
-                            } label: { Image(systemName: pins.contains(source.id) ? "pin.fill" : "pin") }
+                            } label: {
+                                Image(systemName: pins.contains(source.id) ? "pin.fill" : "pin")
+                                    .frame(width: 28, height: 28).contentShape(Circle())
+                            }
                             .help("Pin source")
                         }.padding(.vertical, 8)
                     }

@@ -350,12 +350,17 @@ struct ReaderView: View {
 
     private func verticalNavigator(_ size: CGSize) -> some View {
         let height = max(80, size.height * CGFloat(settings.navigatorHeight) / 100 - 80)
-        return VStack(spacing: 12) {
-            Button { model.chapter(-1) } label: { Image(systemName: "chevron.up.to.line") }.help("Previous chapter")
+        return VStack(spacing: 8) {
+            Button { model.chapter(-1) } label: {
+                Image(systemName: "chevron.up.to.line").frame(width: 28, height: 28).contentShape(Circle())
+            }.help("Previous chapter")
             slider.frame(width: height).rotationEffect(.degrees(90)).frame(width: 22, height: height)
-            Button { model.chapter(1) } label: { Image(systemName: "chevron.down.to.line") }.help("Next chapter")
-        }.buttonStyle(.plain).padding(10)
+            Button { model.chapter(1) } label: {
+                Image(systemName: "chevron.down.to.line").frame(width: 28, height: 28).contentShape(Circle())
+            }.help("Next chapter")
+        }.buttonStyle(.plain).padding(8)
             .liquidGlass(in: Capsule(), tint: settings.background == .white ? .white.opacity(0.35) : .black.opacity(0.45))
+            .contentShape(Capsule())
             .padding(14)
             .frame(maxWidth: .infinity, alignment: settings.navigatorLeft ? .leading : .trailing)
     }
@@ -368,7 +373,7 @@ struct ReaderView: View {
         ToolbarItem(placement: .principal) {
             Picker("Layout", selection: Binding(get: { model.readerLayout.layout }, set: { model.readerLayout.select($0) })) {
                 ForEach(Layout.allCases) { layout in
-                    Image(systemName: layout.icon).tag(layout).help(layout.title).accessibilityLabel(layout.title)
+                    Image(systemName: layout.icon).help(layout.title).accessibilityLabel(layout.title).tag(layout)
                 }
             }.labelsHidden().pickerStyle(.segmented)
         }
@@ -418,25 +423,32 @@ struct ReaderView: View {
 
     private var footer: some View {
         let delta = model.readerLayout.reversed ? -1 : 1
-        return HStack(spacing: 13) {
+        return HStack(spacing: 4) {
             Menu {
                 ReadingModePicker(layout: $model.readerLayout)
             } label: { Image(systemName: model.readerLayout.layout.icon) }
                 .menuStyle(.borderlessButton).fixedSize().help("Reading mode")
             if !verticalSlider {
-                Button { model.chapter(-delta) } label: { Image(systemName: "backward.end") }.help("Change chapter")
+                footerIconButton("backward.end", help: "Change chapter") { model.chapter(-delta) }
             }
-            Button { model.advance(-delta) } label: { Image(systemName: "chevron.left") }.help(delta < 0 ? "Next" : "Previous")
-            if !verticalSlider { slider }
-            Button { model.advance(delta) } label: { Image(systemName: "chevron.right") }.help(delta < 0 ? "Previous" : "Next")
+            footerIconButton("chevron.left", help: delta < 0 ? "Next" : "Previous") { model.advance(-delta) }
+            if !verticalSlider { slider.padding(.horizontal, 6) }
+            footerIconButton("chevron.right", help: delta < 0 ? "Previous" : "Next") { model.advance(delta) }
             if !verticalSlider {
-                Button { model.chapter(delta) } label: { Image(systemName: "forward.end") }.help("Change chapter")
+                footerIconButton("forward.end", help: "Change chapter") { model.chapter(delta) }
             }
-            Button(pageLabel) { model.jump = true }.monospacedDigit().fixedSize().help("Go to page (⌘G)")
-                .contentTransition(.numericText())
-            Divider().frame(height: 16)
-            Button { model.autoplay.toggle() } label: { Image(systemName: model.autoplay ? "pause" : "play") }
-                .help("Auto turn every \(prefs.seconds) seconds")
+            Button { model.jump = true } label: {
+                Text(pageLabel)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 30)
+                    .contentShape(Capsule())
+            }.fixedSize().help("Go to page (⌘G)")
+            Divider().frame(height: 16).padding(.horizontal, 4)
+            footerIconButton(model.autoplay ? "pause" : "play", help: "Auto turn every \(prefs.seconds) seconds") {
+                model.autoplay.toggle()
+            }
             Menu {
                 Button("Zoom In") { model.magnify(1.2) }
                 Button("Zoom Out") { model.magnify(1 / 1.2) }
@@ -448,14 +460,23 @@ struct ReaderView: View {
             } label: {
                 Text(model.zoom.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
             }.menuStyle(.borderlessButton).fixedSize().help("Zoom")
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }.help("Reader settings")
-            Button { model.immersive = true } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-            }.help("Hide controls (⇧⌘H)")
+            footerIconButton("gearshape", help: "Reader settings") { showSettings = true }
+            footerIconButton("arrow.up.left.and.arrow.down.right", help: "Hide controls (⇧⌘H)") {
+                model.immersive = true
+            }
         }.buttonStyle(.plain)
             .foregroundStyle(settings.background == .white ? Color.black : Color.white)
-            .padding(.horizontal, 18).frame(height: 40)
+            .padding(.horizontal, 14).frame(height: 40)
             .liquidGlass(in: Capsule(), tint: settings.background == .white ? .white.opacity(0.35) : .black.opacity(0.45))
+            .contentShape(Capsule())
             .environment(\.colorScheme, settings.background == .white ? .light : .dark)
+    }
+
+    private func footerIconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 28, height: 30)
+                .contentShape(Circle())
+        }.help(help)
     }
 }

@@ -708,4 +708,102 @@ final class ReadingTests: XCTestCase {
         model.edit(items[1].id) { $0.completed = true }
         XCTAssertEqual(model.recentSeries.last?.id, items[0].id)
     }
+
+    @MainActor
+    func testSidebarSelectionAndReaderButtons() async throws {
+        _ = NSApplication.shared
+        let temp = try ScratchFolder()
+        let first = temp.url.appendingPathComponent("Series/Chapter 1", isDirectory: true)
+        try makePages(in: first)
+        let model = LibraryModel(home: temp.url)
+        model.library.add(try Documents.discover(temp.url.appendingPathComponent("Series", isDirectory: true)))
+        model.edit(first) {
+            $0.categories.insert("Action")
+            $0.opened = Date()
+            $0.favorite = true
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1000, height: 700),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: RootView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        func findOutline(_ view: NSView) -> NSOutlineView? {
+            if let outline = view as? NSOutlineView { return outline }
+            for subview in view.subviews { if let found = findOutline(subview) { return found } }
+            return nil
+        }
+
+        func findFocusRings(_ view: NSView) -> [NSView] {
+            var rings = [NSView]()
+            if String(describing: type(of: view)).contains("FocusRingView") { rings.append(view) }
+            for subview in view.subviews { rings += findFocusRings(subview) }
+            return rings
+        }
+
+        func click(_ point: NSPoint) async throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ))
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            if let leftover = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01),
+                                              inMode: .default, dequeue: true) {
+                window.sendEvent(leftover)
+            }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+
+        let outline = try XCTUnwrap(findOutline(host))
+        XCTAssertEqual(outline.selectedRow, 1)
+        var selectableRows = [Int]()
+        for row in 0..<outline.numberOfRows {
+            let item = outline.item(atRow: row) as Any
+            let isGroup = outline.delegate?.outlineView?(outline, isGroupItem: item) ?? false
+            let canSelect = outline.delegate?.outlineView?(outline, shouldSelectItem: item) ?? true
+            if !isGroup {
+                XCTAssertTrue(canSelect, "Sidebar row \(row) should be selectable")
+                selectableRows.append(row)
+            }
+        }
+        var visited = [Shelf]()
+        for row in selectableRows.reversed() {
+            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            try await Task.sleep(for: .milliseconds(50))
+            visited.append(model.shelf)
+        }
+        XCTAssertTrue(visited.contains(.library))
+        XCTAssertTrue(visited.contains(.updates))
+        XCTAssertTrue(visited.contains(.history))
+        XCTAssertTrue(visited.contains(.favorites))
+        XCTAssertTrue(visited.contains(.category("Action")))
+        XCTAssertTrue(visited.contains(.extensions))
+        XCTAssertTrue(visited.contains(.more))
+
+        model.open(first)
+        try await Task.sleep(for: .milliseconds(300))
+        let footerRings = findFocusRings(host)
+            .map { $0.convert($0.bounds, to: nil) }
+            .filter { $0.midY < 80 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertGreaterThanOrEqual(footerRings.count, 9)
+        XCTAssertGreaterThanOrEqual(footerRings[1].width, 28)
+        XCTAssertGreaterThanOrEqual(footerRings[1].height, 30)
+        try await click(NSPoint(x: footerRings[1].midX, y: footerRings[1].midY + 10))
+        XCTAssertEqual(model.page, 1)
+        try await click(NSPoint(x: footerRings[8].midX, y: footerRings[8].midY - 10))
+        XCTAssertTrue(model.immersive)
+    }
 }

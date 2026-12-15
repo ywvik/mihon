@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed sidebar buttons (Library, Browse, Catalogs and More) not responding when clicked and enlarged click targets for floating reader and extension buttons.
 - Redesigned the Mac interface with a native macOS sidebar, unified Liquid Glass toolbar and floating reader controls, hover states, instant cached covers and background library saving for faster scrolling and navigation.
 - Paged reading now supports interactive swipe and click-drag page turns with Android’s transition animations (Basic, Page flip, Stack, Cube, Fade and None) in Reader Settings, with smooth animation across chapter transitions and no spinner flash on prefetched pages.
 - Switching chapters now works just like the Android app: scroll or turn directly through inline chapter transition pages into the next or previous chapter without a countdown or popup. Upcoming chapters preload as you near the end, missing-chapter gaps show a warning, and you can hide transition pages between adjacent chapters in Reader Settings.
