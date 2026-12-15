@@ -101,7 +101,7 @@ final class ExtensionCenter {
         return connection
     }
 
-    func clientForReload() async throws -> ExtensionAPI {
+    func readerClient() async throws -> ExtensionAPI {
         // The library may already be starting the helper to fetch a cover.
         if api == nil { await task?.value }
         try Task.checkCancellation()

@@ -74,6 +74,11 @@ struct ReaderSettings: Codable, Equatable {
         set { skipFilteredChapters = newValue }
     }
     var skipDuplicates = false
+    var autoNextChapter: Bool?
+    var autoNext: Bool {
+        get { autoNextChapter ?? true }
+        set { autoNextChapter = newValue }
+    }
     var transition = false
     var flash = false
     var flashColor = FlashColor.black
@@ -246,10 +251,12 @@ struct ReaderPreferencesView: View {
             Toggle("Keep screen on while reading", isOn: $model.readerSettings.keepAwake)
             Toggle("Show page actions on right-click", isOn: $model.readerSettings.contextActions)
             Toggle("Animate page transitions", isOn: $model.readerSettings.animate)
-            Toggle("Show chapter transition", isOn: $model.readerSettings.transition)
-            Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
+            Stepper("Auto turn delay · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
         }
         Section("Chapter navigation") {
+            Toggle("Open next chapter automatically", isOn: $model.readerSettings.autoNext)
+                .help("Wait for the auto turn delay after the last page, even when auto turn is off.")
+            Toggle("Show chapter transition", isOn: $model.readerSettings.transition)
             Toggle("Skip filtered chapters", isOn: $model.readerSettings.skipFiltered)
             Toggle("Skip duplicate chapters", isOn: $model.readerSettings.skipDuplicates)
                 .help("Prefer the current translation group when a chapter has several releases.")

@@ -116,7 +116,7 @@ final class ChapterStream {
         model.library.add([item])
         if let origin = item.origin { model.library.importedPages?.removeValue(forKey: origin) }
         model.seriesDetail = nil
-        model.open(item.id, at: start, continuing: request?.previous == false)
+        model.open(item.id, at: request?.previous == true ? Int.max : start, continuing: request?.previous == false)
     }
 
     func finish(in model: LibraryModel) {

@@ -83,6 +83,8 @@ final class ReaderScrollView: NSScrollView {
     private var panels = [Panel]()
     private var frames = [CGRect]()
     private var hosts = [Panel: NSHostingView<PageView>]()
+    private var rendered = Set<Panel>()
+    private var reachedEnd = false
     private var cropped = [Panel: CGSize]()
     private var viewport = CGSize.zero
     private var mode = SeriesLayout(Preferences())
@@ -121,6 +123,7 @@ final class ReaderScrollView: NSScrollView {
                 updated = true
                 host.removeFromSuperview()
                 hosts.removeValue(forKey: panel)
+                rendered.remove(panel)
                 cropped.removeValue(forKey: panel)
             }
             self.book = book
@@ -142,6 +145,7 @@ final class ReaderScrollView: NSScrollView {
         if options.crop != newOptions.crop {
             hosts.values.forEach { $0.removeFromSuperview() }
             hosts.removeAll()
+            rendered.removeAll()
         }
         let pageChanged = !updated && !changedMode && next != panels && !panels.isEmpty
         if pageChanged && !next.isEmpty && !layout.layout.isStrip && settings.animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -273,6 +277,7 @@ final class ReaderScrollView: NSScrollView {
         for (panel, host) in hosts where !needed.contains(panel) {
             host.removeFromSuperview()
             hosts.removeValue(forKey: panel)
+            rendered.remove(panel)
         }
         for row in rows {
             let panel = panels[row]
@@ -280,7 +285,10 @@ final class ReaderScrollView: NSScrollView {
             if hosts[panel]?.frame == frame { continue }
             let view = PageView(model: model, page: book.pages[panel.index], index: panel.index,
                                 frame: frame.size, part: panel.part, crop: options.crop) { [weak self] size in
-                guard let self, self.options.crop, self.cropped[panel] == nil else { return }
+                guard let self else { return }
+                self.rendered.insert(panel)
+                self.updateChapterEnd()
+                guard self.options.crop, self.cropped[panel] == nil else { return }
                 self.cropped[panel] = size
                 self.arrange(restart: false)
             }
@@ -294,6 +302,29 @@ final class ReaderScrollView: NSScrollView {
                 stack.addSubview(host)
                 hosts[panel] = host
             }
+        }
+        updateChapterEnd()
+    }
+
+    private var showsChapterEnd: Bool {
+        let bounds = contentView.bounds
+        guard bounds.maxY >= stack.frame.height - 0.5, let last = book.pages.last,
+              let part = PagePart.parts(size: last.size, options: options, reversed: mode.reversed).last,
+              rendered.contains(Panel(index: book.pages.count - 1, part: part)) else { return false }
+        if mode.layout.isStrip { return true }
+        guard panels.allSatisfy(rendered.contains) else { return false }
+        return mode.reversed ? bounds.minX <= 0.5 : bounds.maxX >= stack.frame.width - 0.5
+    }
+
+    private func updateChapterEnd() {
+        let finished = showsChapterEnd
+        guard finished != reachedEnd else { return }
+        reachedEnd = finished
+        // Layout runs inside a SwiftUI view update. Publish the new position afterwards.
+        Task { @MainActor [weak self] in
+            guard let self, model.readerViewport === self, model.document?.id == book.id else { return }
+            if !finished { model.chapterEnd = .reading }
+            else if model.chapterEnd == .reading { model.chapterEnd = .ready }
         }
     }
 

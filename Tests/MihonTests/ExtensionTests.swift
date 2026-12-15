@@ -352,19 +352,21 @@ final class ExtensionTests: XCTestCase {
     }
 
     @MainActor
-    func testNextChapterQueuesOnceAndOnlyOpensAfterAdvancing() async throws {
+    func testNextChapterQueuesOnceForManualAndAutomaticReading() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
         let client = ExtensionAPI(port: 39702, password: "test", configuration: config)
         let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
         let first = OnlineChapter(id: 0, index: 1, name: "Zero", pageCount: 2, scanlator: nil, url: "/zero")
         let second = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
-        for action in ["stay", "advance", "cancel", "close"] {
+        for action in ["stay", "advance", "automatic", "cancel", "close"] {
             let home = try ScratchFolder()
             let model = LibraryModel(home: home.url)
             try await model.extensions.reload(client)
-            model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
-            var current = Chapter(url: home.url.appendingPathComponent("Zero"))
+            if action != "automatic" {
+                model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
+            }
+            var current = Chapter(url: home.url.appendingPathComponent("Zero"), series: manga.title)
             current.count = 2
             current.onlineSeries = manga.seriesKey
             current.origin = manga.origin(for: first)
@@ -374,13 +376,21 @@ final class ExtensionTests: XCTestCase {
             model.document = Document(pages: [Page](repeating: Page(file: current.id, size: CGSize(width: 10, height: 20)), count: 2))
             model.library.preferences.downloadAhead = 0
             model.go(1)
+            model.chapterEnd = .ready
+            await model.restoreReaderSource(for: current)
+            XCTAssertNil(model.automaticNextChapter)
             XCTAssertNil(model.library.queue)
             model.library.preferences.downloadAhead = nil
+            await model.restoreReaderSource(for: current)
             model.markLastSpread()
             model.markLastSpread()
             XCTAssertEqual(model.library.queue?.map(\.id), [manga.origin(for: second)])
             XCTAssertEqual(model.active, current.id)
-            if action != "stay" {
+            if action == "automatic" {
+                XCTAssertEqual(model.automaticNextChapter?.origin, manga.origin(for: second))
+                model.continueReading(to: manga.origin(for: second))
+                XCTAssertTrue(model.loading)
+            } else if action != "stay" {
                 model.advance(1)
                 XCTAssertTrue(model.loading)
                 if action == "cancel" { model.cancelChapterWait() }
@@ -392,7 +402,7 @@ final class ExtensionTests: XCTestCase {
             XCTAssertFalse(model.loading)
             XCTAssertEqual(model.library.chapters.count, 2)
             XCTAssertEqual(model.library.queue?.count, 0)
-            if action == "advance" {
+            if action == "advance" || action == "automatic" {
                 XCTAssertEqual(model.current?.origin, manga.origin(for: second))
                 XCTAssertEqual(model.page, 0)
                 XCTAssertNotNil(model.document?.pages.first?.render(limit: 32))
@@ -579,7 +589,8 @@ private final class FixturePages: URLProtocol {
             client?.urlProtocol(self, didLoad: Data(responseBody.utf8))
         } else if url.path == "/api/v1/manga/2/chapters" {
             let stored = OnlineChapter(id: 1, index: 2, name: "One", pageCount: -1, scanlator: nil, url: "/one")
-            client?.urlProtocol(self, didLoad: try! JSONEncoder().encode([stored]))
+            let first = OnlineChapter(id: 0, index: 1, name: "Zero", pageCount: 2, scanlator: nil, url: "/zero")
+            client?.urlProtocol(self, didLoad: try! JSONEncoder().encode([stored, first]))
         } else if url.path == "/api/v1/manga/2/chapter/2" {
             let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
             client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(chapter))

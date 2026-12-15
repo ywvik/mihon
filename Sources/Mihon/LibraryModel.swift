@@ -86,6 +86,8 @@ final class LibraryModel {
     var stream: ChapterStream?
     var active: URL?
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
+    var chapterEnd = ChapterEnd.reading
+    var readerSource: (manga: OnlineManga, chapters: [OnlineChapter])?
     var secondHalf = false
     var proposedChapter: ChapterDestination?
     var waitingForChapter: ChapterRequest?
@@ -378,6 +380,8 @@ final class LibraryModel {
         if !continuing { autoplay = false }
         func present(_ book: Document) {
             if active != id { readerViewport = nil }
+            if readerSource?.manga.seriesKey != item.onlineSeries { readerSource = nil }
+            chapterEnd = position == Int.max ? .stay : .reading
             document = book
             active = id
             secondHalf = false
@@ -452,6 +456,8 @@ final class LibraryModel {
         proposedChapter = nil
         privatePage = nil
         active = nil
+        chapterEnd = .reading
+        readerSource = nil
         readerViewport = nil
         document = nil
         immersive = false

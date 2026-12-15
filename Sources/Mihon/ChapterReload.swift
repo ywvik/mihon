@@ -38,7 +38,7 @@ extension LibraryModel {
                 guard !downloadedOnly else {
                     throw ReadingError("Turn off Downloaded Only to retry missing pages from the source.")
                 }
-                let api = try await extensions.clientForReload()
+                let api = try await extensions.readerClient()
                 let job = try await api.reloadSource(for: current, key: key, origin: origin)
                 try Task.checkCancellation()
                 guard job.manga.folder(in: extensions.downloads, chapter: job.chapter).standardizedFileURL == current.id else {

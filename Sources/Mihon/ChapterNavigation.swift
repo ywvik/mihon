@@ -1,5 +1,9 @@
 import AppKit
 
+enum ChapterEnd {
+    case reading, ready, stay
+}
+
 struct ChapterRequest {
     let origin: URL
     let previous: Bool
@@ -57,8 +61,47 @@ extension LibraryModel {
         if let manga = extensions.title, manga.seriesKey == key, !extensions.chapters.isEmpty {
             return (manga, extensions.chapters)
         }
-        guard let entry = library.subscriptions?[key] else { return nil }
-        return (entry.manga, entry.chapters)
+        if let entry = library.subscriptions?[key] { return (entry.manga, entry.chapters) }
+        if let readerSource, readerSource.manga.seriesKey == key { return readerSource }
+        return nil
+    }
+
+    func restoreReaderSource(for item: Chapter) async {
+        // A chapter opened from History may no longer have its Browse list in memory.
+        guard let key = item.onlineSeries, let link = item.chapterLink, sourceChapters(for: key) == nil,
+              !incognito, !downloadedOnly, library.preferences.downloadAhead != 0,
+              extensions.api != nil || extensions.runtime.installed,
+              let api = try? await extensions.readerClient(),
+              let manga = try? await api.storedManga(title: item.series, key: key),
+              let chapters = try? await api.chapters(manga.id, onlineFetch: false),
+              chapters.contains(where: { $0.url == link && manga.origin(for: $0) == item.origin }),
+              !Task.isCancelled, active == item.id, sourceChapters(for: key) == nil else { return }
+        readerSource = (manga, chapters)
+        prepareNextChapter()
+    }
+
+    var canStartCountdown: Bool {
+        chapterEnd == .ready && readerSettings.autoNext && !autoplay && !loading &&
+            reloadTask == nil && proposedChapter == nil && error == nil && current?.missingPages == nil
+    }
+
+    var automaticNextChapter: ChapterDestination? {
+        guard canStartCountdown, let next = destination(1) else { return nil }
+        if case .online(let job, _) = next {
+            guard !incognito, library.preferences.downloadAhead != 0,
+                  extensions.api != nil || extensions.runtime.installed,
+                  library.queue?.contains(where: { $0.id == job.id && $0.failure != nil }) != true,
+                  downloadTask != nil || library.queue?.contains(where: { $0.failure == nil }) != true else { return nil }
+        }
+        return next
+    }
+
+    func continueReading(to target: URL) {
+        guard let next = automaticNextChapter, (next.origin ?? next.id) == target else { return }
+        if readerLayout.layout.isStrip, let last = document?.pages.indices.last, page != last {
+            recordPage(last)
+        }
+        changeChapter(to: next, fromPage: true)
     }
 
     func readerChapters(for item: Chapter) -> [ChapterDestination] {
@@ -158,6 +201,11 @@ extension LibraryModel {
             if !fromPage { NSSound.beep() }
             return
         }
+        changeChapter(to: next, fromPage: fromPage)
+    }
+
+    private func changeChapter(to next: ChapterDestination, fromPage: Bool) {
+        if chapterEnd == .ready { chapterEnd = .stay }
         if fromPage && readerSettings.transition {
             autoplay = false
             proposedChapter = next

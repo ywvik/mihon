@@ -113,7 +113,7 @@ struct PageView: View {
             if !Task.isCancelled {
                 bitmap = result
                 failed = result == nil
-                if crop, let result {
+                if let result {
                     let height = part.size(page.size).height
                     measured(CGSize(width: height * CGFloat(result.width) / CGFloat(result.height), height: height))
                 }
@@ -149,6 +149,45 @@ struct PageView: View {
     }
 }
 
+private struct NextChapterCountdown: View {
+    let model: LibraryModel
+    let item: Chapter
+    let delay: Int
+    @State private var remaining = 0
+    @State private var target: URL?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let target {
+                Button { model.continueReading(to: target) } label: {
+                    Label("Next chapter in \(remaining)s", systemImage: "forward.end.fill")
+                        .monospacedDigit()
+                }.buttonStyle(.plain).help("Open next chapter now")
+                Button("Stay") { model.chapterEnd = .stay }
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .opacity(target == nil ? 0 : 1)
+        .padding(14)
+        .task(id: delay) {
+            target = nil
+            await model.restoreReaderSource(for: item)
+            guard !Task.isCancelled, let next = model.automaticNextChapter else { return }
+            let destination = next.origin ?? next.id
+            target = destination
+            for seconds in (1...delay).reversed() {
+                remaining = seconds
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            target = nil
+            model.continueReading(to: destination)
+        }
+    }
+}
+
 struct ReaderView: View {
     @Bindable var model: LibraryModel
     let item: Chapter
@@ -160,6 +199,7 @@ struct ReaderView: View {
     @State private var flash: Color?
     @State private var turns = 0
     @State private var awake: NSObjectProtocol?
+    @Environment(\.controlActiveState) private var windowState
 
     private var prefs: Preferences { model.library.preferences }
     private var settings: ReaderSettings { prefs.reader }
@@ -187,6 +227,12 @@ struct ReaderView: View {
                         .id(item.id)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .background(settings.background.color)
+                        .overlay(alignment: .topTrailing) {
+                            if windowState == .key, !showSettings, !model.showPages, !model.jump,
+                               model.canStartCountdown {
+                                NextChapterCountdown(model: model, item: item, delay: prefs.seconds)
+                            }
+                        }
                         .overlay {
                             if verticalSlider && !model.immersive { verticalNavigator(proxy.size) }
                             if showHint && settings.showZones { zones }

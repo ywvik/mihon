@@ -1,5 +1,6 @@
 import AppKit
 import class SwiftUI.NSHostingView
+import protocol SwiftUI.View
 import XCTest
 @testable import Mihon
 
@@ -496,6 +497,55 @@ final class ReadingTests: XCTestCase {
         XCTAssertNil(model.preparedChapter)
         XCTAssertFalse(model.autoplay)
         model.close()
+    }
+
+    @MainActor
+    func testAutomaticChapterChangeWaitsForTheLastHalfAndDoesNotBounceBack() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        let first = home.url.appendingPathComponent("Chapter 1", isDirectory: true)
+        let second = home.url.appendingPathComponent("Chapter 2", isDirectory: true)
+        try makePages(in: first)
+        try makePages(in: second)
+        let model = LibraryModel(home: home.url)
+        model.library.add(try Documents.discover(home.url))
+        model.readerSettings.paged.wide = .split
+        model.library.preferences.seconds = 2
+        model.open(first, at: 2)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        let host = NSHostingView(rootView: RootView(model: model).environment(\.controlActiveState, .key))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 510),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(model.readerSettings.autoNext)
+        XCTAssertNil(model.automaticNextChapter)
+        model.advance(1)
+        for _ in 0..<100 where model.chapterEnd != .ready {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(model.secondHalf)
+        XCTAssertEqual(model.automaticNextChapter?.id, second)
+        model.readerSettings.autoNext = false
+        XCTAssertNil(model.automaticNextChapter)
+        model.readerSettings.autoNext = true
+        model.edit(first) { $0.missingPages = 1 }
+        XCTAssertNil(model.automaticNextChapter)
+        model.edit(first) { $0.missingPages = nil }
+        for _ in 0..<200 where model.active != second {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.active, second)
+        XCTAssertEqual(model.page, 0)
+        model.chapter(-1)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(model.active, first)
+        XCTAssertEqual(model.chapterEnd, .stay)
+        XCTAssertNil(model.automaticNextChapter)
     }
 
     @MainActor

@@ -36,11 +36,15 @@ one page or a pair. The vertical pager turns one page per gesture. In either str
 and the arrow keys and Space advance three quarters of the window. The remaining overlap keeps your place
 in tall panels. The slider and page overview still jump by page.
 
-When you reach the final page, Mihon prepares the next chapter. Turn once more, or scroll down
-again at the bottom of a long strip, to continue. Auto turn continues across chapters. For online
-titles, Mihon uses the open source list or the chapter list of a followed series. It saves the next
-chapter for offline reading. Change **Settings → General → Download upcoming chapters** to start
-earlier or turn off automatic downloads. Incognito and Downloaded Only skip automatic downloads.
+Mihon prepares the next chapter on the final page and opens it automatically after the
+**Auto turn delay** (10 seconds by default). The countdown waits for the bottom of a long strip
+or the second half of a split page. Click the countdown to continue immediately, or choose
+**Stay** to keep reading. **Reader Settings → General** lets you change the delay or turn off
+**Open next chapter automatically**. If **Show chapter transition** is on, Mihon asks before opening.
+
+For online titles, Mihon uses the open source list, a followed series or the extension’s saved
+chapter list. Change **Settings → General → Download upcoming chapters** to start earlier or
+turn off automatic downloads. Incognito and Downloaded Only skip automatic downloads.
 
 Press **⌘I** to search the chapter sidebar. For a followed title or a title open in Browse,
 the cloud icon marks chapters you can download and read. The bookmark beside an online
