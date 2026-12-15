@@ -260,6 +260,8 @@ struct FollowingView: View {
 struct SeriesDetail: View {
     @Bindable var model: LibraryModel
     let entry: FollowedSeries
+    var inline = false
+    var onBack: (() -> Void)? = nil
     @State private var category = ""
     @State private var tracking = false
     @State private var searching = false
@@ -268,6 +270,10 @@ struct SeriesDetail: View {
     @AppStorage(ContentFilter.key) private var contentFilter = ContentFilter.initial
     @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
+
+    private func closeDetail() {
+        if let onBack { onBack() } else { dismiss() }
+    }
 
     var body: some View {
         let current = model.library.subscriptions?[entry.id] ?? entry
@@ -290,7 +296,9 @@ struct SeriesDetail: View {
                 manga: current.manga,
                 chapters: current.chapters,
                 sourceName: entry.source == entry.manga.title ? "" : entry.source,
-                onDone: { dismiss() },
+                backLabel: inline ? "Library" : nil,
+                onBack: inline ? closeDetail : nil,
+                onDone: inline ? nil : closeDetail,
                 onRefresh: { model.checkUpdates(only: entry.id) },
                 onOpenWeb: current.manga.webURL != nil ? { showingWebsite = true } : nil,
                 onFollow: { showOptions = true },
@@ -302,7 +310,7 @@ struct SeriesDetail: View {
                 } : nil
             )
         }
-        .frame(width: 700, height: 580)
+        .frame(width: inline ? nil : 700, height: inline ? nil : 580)
         .sheet(isPresented: $showOptions) { libraryOptions(current) }
         .sheet(isPresented: $showingWebsite) {
             if let url = current.manga.webURL { SourceWebsite(url: url) }
@@ -322,7 +330,7 @@ struct SeriesDetail: View {
                 if !model.library.chapters.contains(where: { $0.sourceSeriesKey == entry.id }) {
                     Task { await model.seriesCovers.remove(entry.manga) }
                 }
-                dismiss()
+                closeDetail()
             }
         } message: { Text("This removes notes and update alerts. Downloaded chapters stay in your library.") }
         .alert("Series", isPresented: Binding(get: { model.extensions.error != nil }, set: { _ in

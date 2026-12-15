@@ -90,6 +90,10 @@ final class LibraryModel {
     var shelf = Shelf.library
     var query = ""
     var selectedSeries: URL?
+    var selectedFollowedKey: String?
+    var activeCategory: String?
+    var randomSeed: UInt64 = 1
+    var showCategories = false
     var order = Ordering.title
     var error: String?
     var status: String?
@@ -153,9 +157,7 @@ final class LibraryModel {
         catch { self.error = error.localizedDescription }
     }
 
-    var categories: [String] {
-        Set(library.chapters.flatMap(\.categories) + library.following.flatMap(\.categories)).sorted()
-    }
+    var categories: [String] { library.orderedCategories }
 
     func openExtensions() {
         extensions.showExtensions()

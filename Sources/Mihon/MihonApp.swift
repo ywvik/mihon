@@ -108,6 +108,7 @@ struct ReaderCommands: Commands {
                 model.close()
                 model.shelf = .library
                 model.selectedSeries = nil
+                model.selectedFollowedKey = nil
                 model.query = ""
             }.keyboardShortcut("l")
             Button("Continue Reading") {

@@ -243,4 +243,118 @@ final class ChapterOptionsTests: XCTestCase {
         let fab = rings.first { $0.minX > 650 && $0.minY < 60 && $0.width >= 70 && $0.height >= 30 }
         XCTAssertNotNil(fab)
     }
+
+    func testLibraryDisplayOptionsAndCategoryManagementPersist() throws {
+        var library = Library()
+        library.addCategory("Reading")
+        library.addCategory("Action")
+        library.addCategory("Completed")
+        XCTAssertEqual(library.orderedCategories, ["Reading", "Action", "Completed"])
+
+        library.moveCategory("Completed", by: -1)
+        XCTAssertEqual(library.orderedCategories, ["Reading", "Completed", "Action"])
+
+        var local = Chapter(url: URL(fileURLWithPath: "/tmp/local-cat-test.cbz"))
+        local.categories.insert("Action")
+        library.chapters = [local]
+        var followed = FollowedSeries(manga: manga, source: "Source", chapters: [chapter(1)])
+        followed.categories.insert("Action")
+        library.follow(followed)
+
+        library.renameCategory("Action", to: "Shonen")
+        XCTAssertEqual(library.orderedCategories, ["Reading", "Completed", "Shonen"])
+        XCTAssertEqual(library.chapters[0].categories, ["Shonen"])
+        XCTAssertEqual(library.subscriptions?[followed.id]?.categories, ["Shonen"])
+
+        library.displayOptions.displayMode = .compactGrid
+        library.displayOptions.sort = .unreadCount
+        library.displayOptions.ascending = false
+        library.displayOptions.unread = .yes
+        library.displayOptions.showDownloadBadge = false
+        XCTAssertTrue(library.displayOptions.hasFilters)
+
+        let restored = try Library.read(library.backup())
+        XCTAssertEqual(restored.orderedCategories, ["Reading", "Completed", "Shonen"])
+        XCTAssertEqual(restored.displayOptions.displayMode, .compactGrid)
+        XCTAssertEqual(restored.displayOptions.sort, .unreadCount)
+        XCTAssertFalse(restored.displayOptions.ascending)
+        XCTAssertEqual(restored.displayOptions.unread, .yes)
+        XCTAssertFalse(restored.displayOptions.showDownloadBadge)
+
+        var mutableRestored = restored
+        mutableRestored.displayOptions.clearFilters()
+        XCTAssertFalse(mutableRestored.displayOptions.hasFilters)
+        mutableRestored.deleteCategory("Shonen")
+        XCTAssertEqual(mutableRestored.orderedCategories, ["Reading", "Completed"])
+        XCTAssertTrue(mutableRestored.chapters[0].categories.isEmpty)
+        XCTAssertTrue(mutableRestored.subscriptions?[followed.id]?.categories.isEmpty == true)
+    }
+
+    @MainActor
+    func testLibraryCategoryTabsDisplayModesAndInlineMangaOpen() async throws {
+        _ = NSApplication.shared
+        let scratch = try ScratchFolder()
+        let model = LibraryModel(home: scratch.url)
+        model.library.addCategory("Favorites")
+        model.library.addCategory("Action")
+
+        var followed = FollowedSeries(manga: manga, source: "Sample", chapters: [chapter(2, number: 2), chapter(1, number: 1)])
+        followed.categories = ["Action"]
+        model.library.follow(followed)
+
+        let previousListStyle = UserDefaults.standard.bool(forKey: "listStyle")
+        UserDefaults.standard.set(false, forKey: "listStyle")
+        defer { UserDefaults.standard.set(previousListStyle, forKey: "listStyle") }
+
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1000, height: 700),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: RootView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+
+        // Cycle through all 4 Android display modes to verify layout stability.
+        for mode in LibraryDisplayOptions.Mode.allCases {
+            model.library.displayOptions.displayMode = mode
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        model.library.displayOptions.displayMode = .compactGrid
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+
+        func findFocusRings(_ view: NSView) -> [NSView] {
+            var rings = [NSView]()
+            if String(describing: type(of: view)).contains("FocusRingView") { rings.append(view) }
+            for sub in view.subviews { rings += findFocusRings(sub) }
+            return rings
+        }
+
+        func click(_ point: NSPoint) async throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ))
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            if let leftover = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01),
+                                              inMode: .default, dequeue: true) {
+                window.sendEvent(leftover)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        // Click the compact grid manga card -> opens inline inside the main window!
+        let frames: [NSRect] = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let card = try XCTUnwrap(frames.first { $0.width >= 120 && $0.height >= 160 && $0.minX > 180 })
+        try await click(NSPoint(x: card.midX, y: card.midY))
+        XCTAssertEqual(model.selectedFollowedKey, followed.id)
+    }
 }

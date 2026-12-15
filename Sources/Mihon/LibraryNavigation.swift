@@ -17,6 +17,7 @@ struct LibraryNavigation: View {
         }
         model.shelf = shelf
         model.selectedSeries = nil
+        model.selectedFollowedKey = nil
     }
 
     var body: some View {
@@ -91,11 +92,9 @@ struct MoreView: View {
                 Button { model.showDownloads = true } label: {
                     Label("Download queue", systemImage: "tray.and.arrow.down")
                 }.disabled(model.library.queue?.isEmpty != false)
-                Menu {
-                    ForEach(model.categories, id: \.self) { name in
-                        Button(name) { model.shelf = .category(name) }
-                    }
-                } label: { Label("Categories", systemImage: "tag") }.disabled(model.categories.isEmpty)
+                Button { model.showCategories = true } label: {
+                    Label("Categories", systemImage: "tag")
+                }
                 Button { model.showStatistics = true } label: { Label("Statistics", systemImage: "chart.bar") }
                 Menu {
                     Button("Back Up Library…") { model.backup() }

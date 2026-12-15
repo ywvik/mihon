@@ -211,6 +211,8 @@ struct Library: Codable {
     var subscriptions: [String: FollowedSeries]?
     var chapterOptions: [String: ChapterOptions]?
     var defaultChapterOptions: ChapterOptions?
+    var libraryDisplay: LibraryDisplayOptions?
+    var categoryOrder: [String]?
     var importedPages: [URL: Int]?
     var onlineRead: Set<URL>?
     var starredChapters: Set<URL>?

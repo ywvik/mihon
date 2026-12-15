@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Android Mihon Library features: Filter/Sort/Display popover (Downloaded, Unread, Started, Bookmarked, Completed filters; 7 sort modes including Random; Compact, Comfortable, Cover-only and List display modes; overlay badge toggles), category tabs and category manager (create, rename, reorder, delete), Library multi-select bottom action bar, Open Random Entry, and full-window inline manga pages when opening library entries.
 - Separated Library, Updates and History to match Android Mihon: reading an online manga no longer adds it to Library automatically, Updates now shows only newly released chapters for manga in your Library grouped by date, and Add to Library buttons are available in Browse, History, Continue Reading and the reader toolbar.
 - Grouped chapters of the same manga together in both Grid and List library views, removed the duplicate Continue Reading banner from Library, added an Android-style local manga chapter page when opening a series, and cleaned up List view icons and progress bars.
 - Condensed the Mac interface and redesigned the manga chapter screen to match Android Mihon, with a blurred cover header, author/status/genre metadata, quick action row, clean clickable chapter rows with a single download indicator, multi-select bottom bar, and a floating Start/Resume button.
