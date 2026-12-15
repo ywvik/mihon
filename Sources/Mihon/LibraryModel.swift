@@ -106,6 +106,7 @@ final class LibraryModel {
     var jump = false
     var importing = false
     var loading = false
+    var reloadTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
 
@@ -370,6 +371,8 @@ final class LibraryModel {
         let prepared = preparedChapter
         preparedChapter = nil
         if prepared?.id != id { prepared?.task.cancel() }
+        reloadTask?.cancel()
+        reloadTask = nil
         loadTask?.cancel()
         loading = true
         if !continuing { autoplay = false }
@@ -422,10 +425,28 @@ final class LibraryModel {
         }
     }
 
+    func replacePages(_ book: Document, for id: URL) {
+        let count = book.pages.count
+        if let privatePage { self.privatePage = min(privatePage, count - 1) }
+        edit(id) { chapter in
+            chapter.count = count
+            chapter.page = min(chapter.page, count - 1)
+            chapter.bookmarks = chapter.bookmarks.filter { $0 < count }
+            if chapter.onlineSeries != nil {
+                let missing = book.pages.filter(\.isMissing).count
+                chapter.missingPages = missing > 0 ? missing : nil
+            }
+        }
+        document = book
+        if !splits(page) { secondHalf = false }
+    }
+
     func close() {
         preparedChapter?.task.cancel()
         preparedChapter = nil
         waitingForChapter = nil
+        reloadTask?.cancel()
+        reloadTask = nil
         loadTask?.cancel()
         loading = false
         proposedChapter = nil

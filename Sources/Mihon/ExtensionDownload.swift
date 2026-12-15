@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 extension ExtensionAPI {
     func download(_ chapter: OnlineChapter, manga: Int, folder: URL, start: Int = 0,
+                  retryStart: Bool = false,
                   pageReady: @MainActor @Sendable (Int, Page) -> Int? = { _, _ in nil },
                   progress: @MainActor @Sendable (Int) -> Void) async throws -> Int {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -17,7 +18,9 @@ extension ExtensionAPI {
         @Sendable func fetch(_ index: Int) async throws -> (Int, Page) {
             try Task.checkCancellation()
             let name = String(format: "%06d", index + 1)
-            if let cached = filesByName[name], let saved = Page.image(cached) { return (index, saved) }
+            if !(retryStart && index == start), let cached = filesByName[name], let saved = Page.image(cached) {
+                return (index, saved)
+            }
             let base = folder.appendingPathComponent(name)
             let marker = base.appendingPathExtension("mihon-missing")
             let image: Data

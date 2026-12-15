@@ -166,6 +166,49 @@ final class ReadingTests: XCTestCase {
             .write(to: directory.appendingPathComponent("ComicInfo.xml"))
     }
 
+    @MainActor
+    func testReloadLocalChapterRescansAndIgnoresLateResults() async throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let first = home.url.appendingPathComponent("First", isDirectory: true)
+        let second = home.url.appendingPathComponent("Second", isDirectory: true)
+        try makePages(in: first)
+        try makePages(in: second)
+        model.library.add([Chapter(url: first), Chapter(url: second)])
+        model.incognito = true
+        model.open(first, at: 1)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        let extra = first.appendingPathComponent("11.png")
+        try FileManager.default.copyItem(at: first.appendingPathComponent("2.png"), to: extra)
+        model.reloadChapter()
+        await model.reloadTask?.value
+        XCTAssertEqual(model.document?.pages.count, 4)
+        XCTAssertEqual(model.page, 1)
+        XCTAssertEqual(model.library.chapters[0].page, 0)
+        model.go(3)
+        try FileManager.default.removeItem(at: extra)
+        model.reloadChapter()
+        await model.reloadTask?.value
+        XCTAssertEqual(model.page, 2)
+        XCTAssertEqual(model.current?.count, 3)
+        let revision = model.document?.revision
+        try FileManager.default.removeItem(at: first)
+        model.reloadChapter()
+        await model.reloadTask?.value
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.document?.revision, revision)
+        model.error = nil
+        model.reloadChapter()
+        let pending = model.reloadTask
+        model.open(second)
+        await pending?.value
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.active, second)
+        XCTAssertNil(model.reloadTask)
+        model.close()
+    }
+
     func testNaturalPageOrderMetadataAndArchiveCleanup() throws {
         let temp = try ScratchFolder()
         let dir = temp.url.appendingPathComponent("Chapter 2", isDirectory: true)

@@ -293,14 +293,14 @@ final class ExtensionTests: XCTestCase {
         let key = try XCTUnwrap(item.coverSeriesKey)
         XCTAssertNil(item.onlineSeries)
         XCTAssertEqual(key, title.seriesKey)
-        let match = try await api.coverSource(title: item.series, key: key)
+        let match = try await api.storedManga(title: item.series, key: key)
         XCTAssertEqual(match?.id, 9)
         let store = SeriesCovers(home: home.url)
         let cover = await store.image(key: key, title: item.series, manga: nil, api: api, keep: true)
         XCTAssertNotNil(cover)
         let offline = await SeriesCovers(home: home.url).stored(key)
         XCTAssertEqual(offline?.width, 20)
-        let unknown = try await api.coverSource(title: item.series, key: String(repeating: "0", count: 64))
+        let unknown = try await api.storedManga(title: item.series, key: String(repeating: "0", count: 64))
         XCTAssertNil(unknown)
         let invalid = await store.stored("../../unknown")
         XCTAssertNil(invalid)
@@ -472,6 +472,68 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(model.page, 1)
     }
 
+    @MainActor
+    func testReloadUnfollowedChapterRepairsPagesAndKeepsPosition() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        try await model.extensions.reload(api)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let chapter = try await api.chapter(manga.id, index: 2)
+        let folder = manga.folder(in: model.extensions.downloads, chapter: chapter)
+        let failed = try await api.download(chapter, manga: 1, folder: folder) { _ in }
+        XCTAssertEqual(failed, 1)
+        let existing = folder.appendingPathComponent("000001.png")
+        let original = try existing.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("000004.png"))
+        var item = Chapter(url: folder, series: manga.title)
+        item.onlineSeries = manga.seriesKey
+        item.chapterLink = chapter.url
+        item.origin = manga.origin(for: chapter)
+        item.count = chapter.pageCount
+        item.missingPages = 7
+        item.bookmarks = [1, 3]
+        model.library.add([item])
+        model.open(item.id, at: 1)
+        while model.loading { try await Task.sleep(for: .milliseconds(5)) }
+        model.zoom = 0.9
+        model.downloadedOnly = true
+        model.reloadChapter()
+        await model.reloadTask?.value
+        XCTAssertEqual(model.current?.missingPages, 2)
+        XCTAssertNotNil(model.error)
+        XCTAssertTrue(try XCTUnwrap(model.document).pages[1].isMissing)
+        model.downloadedOnly = false
+        model.error = nil
+        model.edit(item.id) { $0.chapterLink = "/different-release" }
+        model.reloadChapter()
+        await model.reloadTask?.value
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.current?.missingPages, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("000004.png").path))
+        model.edit(item.id) { $0.chapterLink = chapter.url }
+        model.error = nil
+        model.library.queue = [DownloadJob(manga: manga, chapter: chapter, failure: "Incomplete")]
+        model.reloadChapter(startingAt: 1)
+        XCTAssertFalse(model.canReloadChapter)
+        await model.reloadTask?.value
+        XCTAssertNil(model.error)
+        XCTAssertTrue(model.canReloadChapter)
+        XCTAssertEqual(model.page, 1)
+        XCTAssertEqual(model.zoom, 0.9)
+        XCTAssertEqual(model.current?.bookmarks, [1, 3])
+        XCTAssertNil(model.current?.missingPages)
+        XCTAssertTrue(model.library.queue?.isEmpty == true)
+        let loaded = try XCTUnwrap(model.document)
+        XCTAssertEqual(loaded.pages.count, 8)
+        XCTAssertFalse(loaded.pages.contains(where: \.isMissing))
+        XCTAssertNotNil(loaded.pages[1].render(limit: 32))
+        XCTAssertEqual(try existing.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, original)
+        model.close()
+    }
+
     func testDownloadAndRetryPreserveOrder() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]
@@ -509,11 +571,15 @@ private final class FixturePages: URLProtocol {
                 "extensionStores":{"nodes":[]},"sources":{"nodes":[]},"extensions":{"nodes":[]},
                 "mangas":{"nodes":[
                     {"id":3,"sourceId":"2","title":"Series","url":"/one"},
-                    {"id":9,"sourceId":"5","title":"Series","url":"/one"}
+                    {"id":9,"sourceId":"5","title":"Series","url":"/one"},
+                    {"id":2,"sourceId":"3","title":"Series","url":"/series"}
                 ]}
             }}
             """
             client?.urlProtocol(self, didLoad: Data(responseBody.utf8))
+        } else if url.path == "/api/v1/manga/2/chapters" {
+            let stored = OnlineChapter(id: 1, index: 2, name: "One", pageCount: -1, scanlator: nil, url: "/one")
+            client?.urlProtocol(self, didLoad: try! JSONEncoder().encode([stored]))
         } else if url.path == "/api/v1/manga/2/chapter/2" {
             let chapter = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
             client?.urlProtocol(self, didLoad: try! JSONEncoder().encode(chapter))

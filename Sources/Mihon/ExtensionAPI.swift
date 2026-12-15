@@ -222,6 +222,20 @@ struct ExtensionAPI {
 
     func thumbnail(_ id: Int) async throws -> Data { try await request("v1/manga/\(id)/thumbnail") }
 
+    func storedManga(title: String, key: String) async throws -> OnlineManga? {
+        let data = try await graph("""
+            query($name: String!) {
+              mangas(filter: {title: {equalTo: $name}}) { nodes {id title url sourceId} }
+            }
+            """, variables: ["name": title])
+        struct Result: Decodable {
+            struct Matches: Decodable { let mangas: ExtensionInventory.Nodes<OnlineManga> }
+            let data: Matches
+        }
+        let matches = try JSONDecoder().decode(Result.self, from: data).data.mangas.nodes
+        return matches.first { $0.seriesKey == key }
+    }
+
     func resolve(_ imported: OnlineManga, in source: MangaSource) async throws -> OnlineManga {
         // Some single-series extensions implement only the popular feed.
         let search = try? await manga(source: source, query: imported.title, latest: false, page: 1)
@@ -243,8 +257,8 @@ struct ExtensionAPI {
         return try await chapters(manga.id)
     }
 
-    func chapters(_ id: Int) async throws -> [OnlineChapter] {
-        let data = try await request("v1/manga/\(id)/chapters", query: [.init(name: "onlineFetch", value: "true")])
+    func chapters(_ id: Int, onlineFetch: Bool = true) async throws -> [OnlineChapter] {
+        let data = try await request("v1/manga/\(id)/chapters", query: [.init(name: "onlineFetch", value: String(onlineFetch))])
         return try JSONDecoder().decode([OnlineChapter].self, from: data)
     }
 

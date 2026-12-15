@@ -26,6 +26,31 @@ actor PageCache {
     }
 }
 
+private struct ReloadChapterButton: NSViewRepresentable {
+    let model: LibraryModel
+    let index: Int
+
+    final class Button: NSButton {
+        var reload: (() -> Void)?
+
+        @objc func reloadChapter() { reload?() }
+    }
+
+    func makeNSView(context: Context) -> Button {
+        let button = Button(title: "Reload Chapter", target: nil, action: #selector(Button.reloadChapter))
+        button.target = button
+        button.bezelStyle = .rounded
+        button.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        return button
+    }
+
+    func updateNSView(_ button: Button, context: Context) {
+        button.isEnabled = model.canReloadChapter
+        button.reload = { [weak model, index] in model?.reloadChapter(startingAt: index) }
+    }
+}
+
 struct PageView: View {
     let model: LibraryModel
     let page: Page
@@ -64,14 +89,24 @@ struct PageView: View {
                     }
                     .compositingGroup()
             } else if failed {
-                Label("Page \(index + 1) unavailable", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary).padding().background(.regularMaterial)
+                VStack(spacing: 12) {
+                    Label("Page \(index + 1) unavailable", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                    if model.reloadTask != nil {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("Reloading chapter…")
+                        }
+                    } else {
+                        ReloadChapterButton(model: model, index: index).fixedSize()
+                    }
+                }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             } else {
                 ProgressView().controlSize(.small)
             }
         }
         .frame(width: frame.width, height: frame.height)
-        .accessibilityElement().accessibilityLabel("Page \(index + 1)")
+        .accessibilityElement(children: .contain).accessibilityLabel("Page \(index + 1)")
         .task(id: limit) {
             guard !page.pending else { return }
             let result = await PageCache.shared.render(page, limit: limit, part: part, crop: crop)
@@ -312,6 +347,13 @@ struct ReaderView: View {
                 Label("Reading Mode", systemImage: model.readerLayout.layout.isHorizontal
                       ? (model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line") : "arrow.down.to.line")
             }.help(model.readerLayout.mode.rawValue)
+            Button { model.reloadChapter() } label: {
+                if model.reloadTask != nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Reload Chapter", systemImage: "arrow.clockwise")
+                }
+            }.disabled(!model.canReloadChapter).help("Reload chapter (⌘R)")
             Button { model.showPages = true } label: {
                 Label("Page Overview", systemImage: "square.grid.2x2")
             }.help("Page overview (⌘T)")

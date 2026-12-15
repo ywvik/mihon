@@ -72,8 +72,14 @@ extension LibraryModel {
 
     func handleKey(_ event: NSEvent) -> Bool {
         guard active != nil, NSApp.keyWindow == NSApp.mainWindow, NSApp.keyWindow?.attachedSheet == nil,
-              !(NSApp.keyWindow?.firstResponder is NSTextView),
-              event.modifierFlags.intersection([.control, .command, .option]).isEmpty else { return false }
+              !(NSApp.keyWindow?.firstResponder is NSTextView) else { return false }
+        let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
+        // The File menu can retain the library’s disabled shortcut until it next opens.
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "r" {
+            if !event.isARepeat { reloadChapter() }
+            return true
+        }
+        guard modifiers.subtracting(.shift).isEmpty else { return false }
         let shift = event.modifierFlags.contains(.shift)
         switch event.keyCode {
         case 123, 124:
@@ -106,8 +112,13 @@ struct ReaderCommands: Commands {
             Button("Continue Reading") {
                 if let recent = model.recentSeries.first { model.open(recent.id) }
             }.keyboardShortcut("r", modifiers: [.shift, .command]).disabled(model.recentSeries.isEmpty)
-            Button("Check for New Chapters") { model.checkUpdates() }
-                .keyboardShortcut("r").disabled(!model.canCheck)
+            if model.active != nil {
+                Button("Reload Chapter") { model.reloadChapter() }
+                    .keyboardShortcut("r").disabled(!model.canReloadChapter)
+            } else {
+                Button("Check for New Chapters") { model.checkUpdates() }
+                    .keyboardShortcut("r").disabled(!model.canCheck)
+            }
             Divider()
             Toggle("Incognito Reading", isOn: $model.incognito).keyboardShortcut("i", modifiers: [.command, .shift])
             if model.privacy.enabled {
@@ -210,7 +221,7 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Check library for updates", "⌘ R"),
+        ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Reload chapter or check library for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Advance or go back", "↓  /  ↑  ·  Space  /  ⇧ Space"),
         ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),

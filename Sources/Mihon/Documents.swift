@@ -75,6 +75,7 @@ final class ScratchFolder {
 }
 
 struct Document {
+    let id = UUID()
     private(set) var pages: [Page]
     private(set) var revision = UUID()
 

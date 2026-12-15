@@ -40,7 +40,7 @@ actor SeriesCovers {
             request = Task {
                 let sourceManga: OnlineManga?
                 if let manga { sourceManga = manga }
-                else { sourceManga = try? await api.coverSource(title: title, key: key) }
+                else { sourceManga = try? await api.storedManga(title: title, key: key) }
                 guard let sourceManga, sourceManga.id >= 0, sourceManga.seriesKey == key,
                       let bytes = try? await api.thumbnail(sourceManga.id),
                       let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
@@ -112,22 +112,6 @@ extension Chapter {
         guard origin?.scheme == "mihon-source" else { return nil }
         let key = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
         return key.count == 64 && key.allSatisfy(\.isHexDigit) ? key : nil
-    }
-}
-
-extension ExtensionAPI {
-    func coverSource(title: String, key: String) async throws -> OnlineManga? {
-        let data = try await graph("""
-            query($name: String!) {
-              mangas(filter: {title: {equalTo: $name}}) { nodes {id title url sourceId} }
-            }
-            """, variables: ["name": title])
-        struct Result: Decodable {
-            struct Matches: Decodable { let mangas: ExtensionInventory.Nodes<OnlineManga> }
-            let data: Matches
-        }
-        let matches = try JSONDecoder().decode(Result.self, from: data).data.mangas.nodes
-        return matches.first { $0.seriesKey == key }
     }
 }
 

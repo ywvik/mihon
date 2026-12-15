@@ -62,7 +62,7 @@ display settings are shared, with separate controls for paged and long-strip rea
 | Shortcut | Action |
 | --- | --- |
 | ⌘O | Add manga |
-| ⌘R | Check watched folders and followed series |
+| ⌘R | Reload the open chapter, or check watched folders and followed series in the library |
 | ⇧⌘L | Remember this series’ layout or return to the default |
 | ⌘J | Manage queued downloads |
 | ⇧⌘K | Lock Mihon when enabled in General settings |
@@ -150,7 +150,9 @@ Prefer repository packages when available.
 Some APK conversions, Android-only features and sources requiring a browser challenge may
 fail. If a catalog won't load, use **Retry** or **Open Website** when available. The website opens
 inside Mihon and uses its own session. Reading there doesn't add chapters to the offline library.
-Unavailable pages keep their place in the reader. Retry from the source’s chapter list.
+Click **Reload Chapter** on an unavailable page or in the reader toolbar, or press ⌘R.
+Mihon keeps your place, checks the files on your Mac and retries missing pages from the
+source. Turn off Downloaded Only to allow online retries.
 The JSON library backup excludes extension packages and the helper database.
 
 Library data and downloads live in `~/Library/Application Support/MihonMac/`. **File → Back Up Library**

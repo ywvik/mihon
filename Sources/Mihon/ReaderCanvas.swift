@@ -25,9 +25,10 @@ private final class PageStack: NSView {
     weak var reader: ReaderScrollView?
     private var singleClick: Task<Void, Never>?
 
-    // Page hosts handle their own context menus. Left clicks belong to the whole viewport.
+    // Page buttons and context menus take priority over the reader’s tap zones.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
+        if hit is NSButton { return hit }
         let event = NSApp.currentEvent
         if event?.type == .rightMouseDown || event?.type == .rightMouseUp ||
             event?.modifierFlags.contains(.control) == true { return hit }
@@ -113,8 +114,10 @@ final class ReaderScrollView: NSScrollView {
         guard size.width > 1, size.height > 1 else { return }
         var updated = self.book.revision != book.revision
         if updated {
-            updated = layout.layout.isStrip
-            for (panel, host) in hosts where !book.pages.indices.contains(panel.index) || host.rootView.page != book.pages[panel.index] {
+            let reloaded = self.book.id != book.id
+            updated = reloaded || layout.layout.isStrip
+            for (panel, host) in hosts where reloaded || !book.pages.indices.contains(panel.index)
+                || host.rootView.page != book.pages[panel.index] {
                 updated = true
                 host.removeFromSuperview()
                 hosts.removeValue(forKey: panel)
