@@ -5,19 +5,37 @@ struct FollowedSeries: Codable, Identifiable {
     let source: String
     var chapters: [OnlineChapter]
     var pending = Set<String>()
+    var pendingDates: [String: Date]?
     var notes = ""
     var categories = Set<String>()
     var autoDownload = false
     var id: String { manga.seriesKey }
 
-    mutating func refresh(_ items: [OnlineChapter]) -> [OnlineChapter] {
+    mutating func refresh(_ items: [OnlineChapter], foundAt date: Date = Date()) -> [OnlineChapter] {
         let previous = Set(chapters.map(\.url))
         let added = items.filter { !previous.contains($0.url) }
         pending.formIntersection(items.map(\.url))
         pending.formUnion(added.map(\.url))
+        var dates = (pendingDates ?? [:]).filter { pending.contains($0.key) }
+        for chapter in added { dates[chapter.url] = date }
+        pendingDates = dates.isEmpty ? nil : dates
         chapters = items
         return added
     }
+
+    mutating func dismissPending(_ chapterURL: String) {
+        pending.remove(chapterURL)
+        pendingDates?[chapterURL] = nil
+        if pendingDates?.isEmpty == true { pendingDates = nil }
+    }
+}
+
+struct LibraryUpdateItem: Identifiable {
+    let entry: FollowedSeries
+    let chapter: OnlineChapter
+    let discovered: Date
+    var id: String { "\(entry.id)::\(chapter.url)" }
+    var origin: URL { entry.manga.origin(for: chapter) }
 }
 
 extension Library {
@@ -25,7 +43,19 @@ extension Library {
         (subscriptions ?? [:]).values.sorted { $0.manga.title.localizedStandardCompare($1.manga.title) == .orderedAscending }
     }
 
-    var updateCount: Int { subscriptions?.values.reduce(0) { $0 + $1.pending.count } ?? 0 }
+    var updateCount: Int {
+        let local = chaptersByOrigin
+        let completed = onlineRead ?? []
+        return subscriptions?.values.reduce(0) { total, entry in
+            guard !entry.pending.isEmpty else { return total }
+            let unread = entry.chapters.filter { chapter in
+                guard entry.pending.contains(chapter.url) else { return false }
+                let origin = entry.manga.origin(for: chapter)
+                return local[origin]?.completed != true && !completed.contains(origin)
+            }.count
+            return total + unread
+        } ?? 0
+    }
 
     mutating func follow(_ series: FollowedSeries) {
         if subscriptions == nil { subscriptions = [:] }
@@ -46,6 +76,18 @@ extension Library {
             guard let origin = chapters[index].origin, origins.contains(origin) else { continue }
             chapters[index].completed = read
             if !read { chapters[index].page = 0; chapters[index].opened = nil }
+        }
+        if read, var subs = subscriptions {
+            for key in subs.keys {
+                guard var entry = subs[key], !entry.pending.isEmpty else { continue }
+                for chapter in entry.chapters where entry.pending.contains(chapter.url) {
+                    if origins.contains(entry.manga.origin(for: chapter)) {
+                        entry.dismissPending(chapter.url)
+                    }
+                }
+                subs[key] = entry
+            }
+            subscriptions = subs
         }
     }
 }
@@ -107,10 +149,79 @@ extension LibraryModel {
         }
     }
 
+    func isInLibrary(_ chapter: Chapter) -> Bool {
+        guard let key = chapter.sourceSeriesKey else { return true }
+        return library.subscriptions?[key] != nil
+    }
+
+    func addToLibrary(from chapter: Chapter) {
+        guard let key = chapter.sourceSeriesKey, library.subscriptions?[key] == nil else { return }
+        if let (manga, chapters) = sourceChapters(for: key) {
+            let sourceName = extensions.sources.first { $0.id == manga.sourceId }?.name ?? ""
+            library.follow(FollowedSeries(manga: manga, source: sourceName, chapters: chapters))
+            status = "Added “\(manga.title)” to Library"
+            return
+        }
+        guard !extensions.busy else { return }
+        let title = chapter.series.isEmpty ? chapter.title : chapter.series
+        extensions.run("Adding “\(title)” to Library…") {
+            let api = try await self.extensions.connect()
+            guard let stored = try await api.storedManga(title: title, key: key) else {
+                throw ReadingError("Find “\(title)” in Browse to add it to your library.")
+            }
+            async let detailFetch = try? api.mangaDetail(stored.id)
+            let chapters = try await api.chapters(stored.id)
+            let manga = await detailFetch ?? stored
+            let resolved = manga.seriesKey == key ? manga : stored
+            let sourceName = self.extensions.sources.first { $0.id == resolved.sourceId }?.name ?? ""
+            self.library.follow(FollowedSeries(manga: resolved, source: sourceName, chapters: chapters))
+            self.status = "Added “\(resolved.title)” to Library"
+        }
+    }
+
+    var pendingUpdates: [LibraryUpdateItem] {
+        let local = library.chaptersByOrigin
+        let completed = library.onlineRead ?? []
+        var items = [LibraryUpdateItem]()
+        for entry in library.following where !entry.pending.isEmpty {
+            for chapter in entry.chapters where entry.pending.contains(chapter.url) {
+                let origin = entry.manga.origin(for: chapter)
+                if local[origin]?.completed == true || completed.contains(origin) { continue }
+                if !query.isEmpty && ![entry.manga.title, chapter.name, entry.source, chapter.scanlator ?? ""]
+                    .contains(where: { $0.localizedCaseInsensitiveContains(query) }) { continue }
+                let discovered = entry.pendingDates?[chapter.url]
+                    ?? chapter.uploaded
+                    ?? library.lastCheck
+                    ?? Date.distantPast
+                items.append(LibraryUpdateItem(entry: entry, chapter: chapter, discovered: discovered))
+            }
+        }
+        return items.sorted { first, second in
+            if first.discovered != second.discovered { return first.discovered > second.discovered }
+            if first.entry.manga.title != second.entry.manga.title {
+                return first.entry.manga.title.localizedStandardCompare(second.entry.manga.title) == .orderedAscending
+            }
+            return first.chapter.index > second.chapter.index
+        }
+    }
+
+    func dismissUpdate(_ item: LibraryUpdateItem) {
+        library.subscriptions?[item.entry.id]?.dismissPending(item.chapter.url)
+    }
+
     func updateSeries(_ manga: OnlineManga, chapters: [OnlineChapter]) {
         guard var entry = library.subscriptions?[manga.seriesKey] else { return }
         entry.manga = manga
         let additions = entry.refresh(chapters)
+        // Chapters already saved or read locally are not new updates.
+        let local = library.chaptersByOrigin
+        let completed = library.onlineRead ?? []
+        for added in additions {
+            let origin = manga.origin(for: added)
+            if local[origin] != nil || completed.contains(origin) {
+                entry.dismissPending(added.url)
+            }
+        }
         library.follow(entry)
         if extensions.title?.seriesKey == entry.id { extensions.chapters = chapters }
         if entry.autoDownload { enqueue(manga, chapters: additions.reversed()) }
@@ -217,7 +328,10 @@ struct SeriesDetail: View {
         .alert("Series", isPresented: Binding(get: { model.extensions.error != nil }, set: { _ in
             model.extensions.error = nil
         })) { Button("OK", role: .cancel) {} } message: { Text(model.extensions.error ?? "") }
-        .onDisappear { model.library.subscriptions?[entry.id]?.pending.removeAll() }
+        .onDisappear {
+            model.library.subscriptions?[entry.id]?.pending.removeAll()
+            model.library.subscriptions?[entry.id]?.pendingDates = nil
+        }
     }
 
     private func libraryOptions(_ current: FollowedSeries) -> some View {

@@ -37,8 +37,9 @@ final class ReadingTests: XCTestCase {
         let temp = try ScratchFolder()
         let model = LibraryModel(home: temp.url)
         XCTAssertTrue(model.inSidebar(.library))
+        XCTAssertTrue(model.inSidebar(.updates))
         XCTAssertTrue(model.inSidebar(.extensions))
-        let optional = Shelf.collections + [.browse, .updates]
+        let optional = Shelf.collections + [.browse]
         XCTAssertTrue(optional.filter(model.inSidebar).isEmpty)
 
         var item = Chapter(url: temp.url.appendingPathComponent("One.cbz"))

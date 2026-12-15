@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Mihon
 
@@ -32,11 +33,13 @@ final class FollowingTests: XCTestCase {
         entry.categories = ["Adventure"]
         model.library.follow(entry)
         XCTAssertTrue(model.canCheck)
-        XCTAssertFalse(model.inSidebar(.updates))
+        XCTAssertTrue(model.inSidebar(.updates))
+        XCTAssertEqual(model.badge(for: .updates), 0)
+        XCTAssertTrue(model.pendingUpdates.isEmpty)
         model.updateSeries(manga, chapters: [chapter(2), chapter(1)])
         model.updateSeries(manga, chapters: [chapter(1), chapter(2)])
-        XCTAssertTrue(model.inSidebar(.updates))
         XCTAssertEqual(model.badge(for: .updates), 1)
+        XCTAssertEqual(model.pendingUpdates.map(\.chapter.url), ["/2"])
         model.save()
         let restored = LibraryModel(home: home.url)
         restored.shelf = .category("Adventure")
@@ -44,7 +47,141 @@ final class FollowingTests: XCTestCase {
         XCTAssertTrue(restored.selectionHasContent)
         XCTAssertEqual(restored.matchingSeries.first?.pending, ["/2"])
         restored.updateSeries(manga, chapters: [chapter(1)])
-        XCTAssertFalse(restored.inSidebar(.updates))
+        XCTAssertEqual(restored.badge(for: .updates), 0)
+        XCTAssertTrue(restored.pendingUpdates.isEmpty)
+    }
+
+    @MainActor
+    func testLibraryExcludesUnfollowedOnlineHistoryAndUpdatesOnlyShowNewChapters() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let ch1 = chapter(1)
+        let ch2 = chapter(2)
+        let ch3 = chapter(3)
+
+        // Online chapter read from Browse (not added to library) belongs in History, not Library or Updates.
+        var onlineRead = Chapter(url: home.url.appendingPathComponent("Online/Chapter 1"), series: manga.title)
+        onlineRead.origin = manga.origin(for: ch1)
+        onlineRead.onlineSeries = manga.seriesKey
+        onlineRead.chapterLink = ch1.url
+        onlineRead.record(page: 1, count: 10)
+        // Local file imported from disk belongs in Library, never in Updates.
+        let localComic = Chapter(url: home.url.appendingPathComponent("Local.cbz"))
+        model.library.add([onlineRead, localComic])
+
+        model.shelf = .library
+        XCTAssertEqual(model.filtered.map(\.id), [localComic.id])
+        XCTAssertFalse(model.isInLibrary(onlineRead))
+        XCTAssertTrue(model.isInLibrary(localComic))
+
+        model.shelf = .history
+        XCTAssertEqual(model.history.map(\.id), [onlineRead.id])
+
+        model.shelf = .updates
+        XCTAssertTrue(model.filtered.isEmpty)
+        XCTAssertTrue(model.pendingUpdates.isEmpty)
+        XCTAssertEqual(model.badge(for: .updates), 0)
+
+        // Adding the series to Library via Browse/History makes it appear in Library with 0 pending updates.
+        model.extensions.title = manga
+        model.extensions.chapters = [ch2, ch1]
+        model.addToLibrary(from: onlineRead)
+        XCTAssertTrue(model.isInLibrary(onlineRead))
+        XCTAssertEqual(model.library.following.map(\.id), [manga.seriesKey])
+        XCTAssertTrue(model.pendingUpdates.isEmpty)
+
+        // When Chapter 3 releases later, ONLY Chapter 3 appears in Updates (never already-loaded Ch 1 & 2).
+        model.updateSeries(manga, chapters: [ch3, ch2, ch1])
+        XCTAssertEqual(model.pendingUpdates.map(\.chapter.url), [ch3.url])
+        XCTAssertEqual(model.badge(for: .updates), 1)
+
+        // Marking Chapter 3 as read clears it from Updates.
+        model.library.mark([manga.origin(for: ch3)], read: true)
+        XCTAssertTrue(model.pendingUpdates.isEmpty)
+        XCTAssertEqual(model.badge(for: .updates), 0)
+    }
+
+    @MainActor
+    func testUpdatesViewAndHistoryAddToLibraryButton() async throws {
+        _ = NSApplication.shared
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let ch1 = chapter(1)
+        let ch2 = chapter(2)
+        var online = Chapter(url: home.url.appendingPathComponent("Online/Chapter 1"), series: manga.title)
+        online.origin = manga.origin(for: ch1)
+        online.onlineSeries = manga.seriesKey
+        online.chapterLink = ch1.url
+        online.record(page: 0, count: 5)
+        model.library.add([online])
+        model.extensions.title = manga
+        model.extensions.chapters = [ch1]
+
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1000, height: 700),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: RootView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+
+        func findFocusRings(_ view: NSView) -> [NSView] {
+            var rings = [NSView]()
+            if String(describing: type(of: view)).contains("FocusRingView") { rings.append(view) }
+            for sub in view.subviews { rings += findFocusRings(sub) }
+            return rings
+        }
+
+        func click(_ point: NSPoint) async throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ))
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            if let leftover = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01),
+                                              inMode: .default, dequeue: true) {
+                window.sendEvent(leftover)
+            }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+
+        // Open History in List mode and click the "Add to library" button.
+        let prevList = UserDefaults.standard.bool(forKey: "listStyle")
+        UserDefaults.standard.set(true, forKey: "listStyle")
+        defer { UserDefaults.standard.set(prevList, forKey: "listStyle") }
+
+        model.shelf = .history
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        let historyFrames: [NSRect] = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let addFrame = try XCTUnwrap(historyFrames.first { $0.width >= 80 && $0.width <= 150 && $0.height >= 18 && $0.height <= 32 && $0.minX > 700 })
+        try await click(NSPoint(x: addFrame.midX, y: addFrame.midY))
+        XCTAssertTrue(model.isInLibrary(online))
+
+        // Switch to Updates: should show empty state initially, then show Chapter 2 after updateSeries.
+        model.shelf = .updates
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(model.pendingUpdates.isEmpty)
+
+        model.updateSeries(manga, chapters: [ch2, ch1])
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.pendingUpdates.map(\.chapter.url), [ch2.url])
+
+        // Click the 28x28 download indicator in UpdatesView and verify it queues ch2.
+        let updateFrames: [NSRect] = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let dlFrame = try XCTUnwrap(updateFrames.first { $0.width == 28 && $0.height == 28 && $0.minX > 900 })
+        try await click(NSPoint(x: dlFrame.midX, y: dlFrame.midY))
+        XCTAssertEqual(model.library.queue?.map(\.chapter.id), [ch2.id])
     }
 
     @MainActor

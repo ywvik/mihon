@@ -72,19 +72,30 @@ struct LibraryView: View {
         let follows = model.matchingSeries
         let followedKeys = Set(follows.map(\.id))
         var localByFollow = [String: [Chapter]]()
-        var standalone = [Chapter]()
-
-        for item in items {
+        for item in model.library.chapters {
             if let key = item.sourceSeriesKey, followedKeys.contains(key) {
                 localByFollow[key, default: []].append(item)
-            } else {
-                standalone.append(item)
             }
         }
+        let standalone = items.filter { item in
+            guard let key = item.sourceSeriesKey else { return true }
+            return !followedKeys.contains(key)
+        }
 
+        let completed = model.library.onlineRead ?? []
         var result = [LibraryItem]()
         for entry in follows {
-            result.append(.followed(entry, local: localByFollow[entry.id] ?? []))
+            let local = localByFollow[entry.id] ?? []
+            if model.shelf == .library && model.library.preferences.hideRead && !entry.chapters.isEmpty {
+                let localByOrigin = Dictionary(local.compactMap { ch in ch.origin.map { ($0, ch) } },
+                                               uniquingKeysWith: { first, _ in first })
+                let hasUnread = entry.chapters.contains { ch in
+                    let origin = entry.manga.origin(for: ch)
+                    return !(localByOrigin[origin]?.completed ?? completed.contains(origin))
+                }
+                if !hasUnread { continue }
+            }
+            result.append(.followed(entry, local: local))
         }
 
         let byFolder = Dictionary(grouping: standalone) { item in
@@ -114,6 +125,10 @@ struct LibraryView: View {
 
     private var subtitleText: String {
         guard ![.extensions, .browse, .more].contains(model.shelf) else { return "" }
+        if model.shelf == .updates {
+            let count = model.pendingUpdates.count
+            return count == 0 ? "" : (count == 1 ? "1 new chapter" : "\(count) new chapters")
+        }
         if model.selectedSeries != nil {
             let items = visibleItems
             let unread = items.filter { !$0.completed }.count
@@ -130,16 +145,12 @@ struct LibraryView: View {
             return count == 0 ? "" : "\(count) in progress"
         }
         let items = visibleItems
-        let follows = model.matchingSeries
-        var parts = [String]()
-        if !follows.isEmpty { parts.append("\(follows.count) updated") }
-        if !items.isEmpty { parts.append("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
-        return parts.joined(separator: " · ")
+        return items.isEmpty ? "" : "\(items.count) " + (items.count == 1 ? "chapter" : "chapters")
     }
 
     var body: some View {
         let browsing = model.shelf == .extensions
-        let collectionShelf = !browsing && ![.browse, .more].contains(model.shelf)
+        let collectionShelf = !browsing && ![.browse, .more, .updates].contains(model.shelf)
         return NavigationSplitView(columnVisibility: $columnVisibility) {
             LibraryNavigation(model: model)
                 .navigationSplitViewColumnWidth(min: 165, ideal: 192, max: 230)
@@ -256,6 +267,7 @@ struct LibraryView: View {
         case .extensions: ExtensionsView(model: model, center: model.extensions)
         case .browse: BrowseView(model: model)
         case .more: MoreView(model: model)
+        case .updates: UpdatesView(model: model)
         case .history:
             HistoryView(model: model, list: listStyle) { item, remove in
                 chapterEntry(item, list: listStyle, removeHistory: remove)
@@ -276,7 +288,8 @@ struct LibraryView: View {
     @ViewBuilder private var collection: some View {
         let items = model.shelf == .current ? continueItems : visibleItems
         let follows = model.matchingSeries
-        if items.isEmpty && follows.isEmpty {
+        let isEmpty = groupsManga ? groupedLibraryItems.isEmpty : (items.isEmpty && follows.isEmpty)
+        if isEmpty {
             if !model.query.isEmpty {
                 ContentUnavailableView {
                     Label("No matching manga", systemImage: "magnifyingglass")
@@ -285,10 +298,23 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label("No local chapters here", systemImage: "arrow.down.circle")
                 } actions: { Button("Show All Manga") { model.downloadedOnly = false } }
-            } else if model.shelf == .library && model.library.preferences.hideRead {
+            } else if model.shelf == .library && model.library.preferences.hideRead && (!model.library.following.isEmpty || model.library.chapters.contains(where: Shelf.library.contains)) {
                 ContentUnavailableView {
                     Label("All chapters completed", systemImage: "checkmark.circle")
                 } actions: { Button("Show Completed") { model.library.preferences.hideRead = false } }
+            } else if model.shelf == .library {
+                ContentUnavailableView {
+                    Label("Your library is empty", systemImage: "books.vertical")
+                } description: {
+                    Text("Add manga from Browse or History to track them here, or drop local comics into this window.")
+                } actions: {
+                    Button("Browse Sources") { model.openExtensions() }
+                        .buttonStyle(.borderedProminent)
+                    if model.library.chapters.contains(where: { $0.opened != nil }) {
+                        Button("Open History") { model.shelf = .history }
+                    }
+                    Button("Add Local Manga") { model.choose() }
+                }
             }
         } else {
             let list = listStyle || model.shelf == .bookmarks
@@ -469,6 +495,9 @@ struct LibraryView: View {
             if model.shelf == .current {
                 resumeButton(item, list: list)
             }
+            if item.sourceSeriesKey != nil && !model.isInLibrary(item) {
+                addToLibraryButton(item, list: list)
+            }
             favoriteButton(favorite: item.favorite, list: list) {
                 model.edit(item.id) { $0.favorite.toggle() }
             }
@@ -502,6 +531,26 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
             }
         }.contextMenu { menu(item) }
+    }
+
+    private func addToLibraryButton(_ chapter: Chapter, list: Bool) -> some View {
+        Button { model.addToLibrary(from: chapter) } label: {
+            if list {
+                Label("Add to library", systemImage: "plus")
+                    .font(.caption.weight(.medium))
+            } else {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                    .contentShape(Circle())
+                    .environment(\.colorScheme, .dark)
+            }
+        }
+        .modifier(ResumeButtonStyle(list: list))
+        .disabled(model.extensions.busy)
+        .help("Add \(chapter.series.isEmpty ? chapter.title : chapter.series) to Library")
     }
 
     private func resumeButton(_ chapter: Chapter, list: Bool) -> some View {
@@ -560,6 +609,14 @@ struct LibraryView: View {
 
     @ViewBuilder private func menu(_ item: Chapter) -> some View {
         Button("Read") { model.open(item.id) }
+        if let key = item.sourceSeriesKey {
+            if let entry = model.library.subscriptions?[key] {
+                Button("Open Manga") { model.seriesDetail = entry }
+            } else {
+                Button("Add to Library") { model.addToLibrary(from: item) }
+                    .disabled(model.extensions.busy)
+            }
+        }
         if item.coverPage != nil {
             Button("Reset Cover") { model.edit(item.id) { $0.coverPage = nil } }
         }

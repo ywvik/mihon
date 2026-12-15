@@ -14,8 +14,8 @@ enum Shelf: Hashable, Codable {
         case .history: item.opened != nil
         case .bookmarks: !item.bookmarks.isEmpty
         case .category(let name): item.categories.contains(name)
-        case .library, .updates: true
-        case .browse, .extensions, .more: false
+        case .library: item.origin?.scheme != "mihon-source"
+        case .updates, .browse, .extensions, .more: false
         }
     }
 
@@ -165,9 +165,8 @@ final class LibraryModel {
     func inSidebar(_ destination: Shelf) -> Bool {
         if library.preferences.hiddenShelves?.contains(destination) == true { return false }
         switch destination {
-        case .library, .extensions, .more: return true
+        case .library, .updates, .extensions, .more: return true
         case .browse: return !library.catalogs.isEmpty
-        case .updates: return !library.chapters.isEmpty || library.updateCount > 0
         default: return library.chapters.contains(where: destination.contains)
         }
     }
@@ -184,9 +183,8 @@ final class LibraryModel {
     }
 
     var selectionHasContent: Bool {
-        if shelf == .browse || shelf == .extensions || shelf == .more { return true }
+        if shelf == .browse || shelf == .extensions || shelf == .more || shelf == .updates { return true }
         if shelf == .library && selectedSeries == nil { return true }
-        if shelf == .updates && library.updateCount > 0 { return true }
         if case .category(let name) = shelf, categories.contains(name) { return true }
         return library.chapters.contains { item in
             guard shelf.contains(item) else { return false }

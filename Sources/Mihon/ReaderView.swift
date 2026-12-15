@@ -400,6 +400,18 @@ struct ReaderView: View {
             Button { model.bookmark(item.page) } label: {
                 Label("Bookmark", systemImage: item.bookmarks.contains(item.page) ? "bookmark.fill" : "bookmark")
             }.help("Bookmark page \(item.page + 1) (⌘B)")
+            if item.sourceSeriesKey != nil {
+                let inLibrary = model.isInLibrary(item)
+                Button {
+                    if !inLibrary { model.addToLibrary(from: item) }
+                } label: {
+                    Label(inLibrary ? "In Library" : "Add to Library",
+                          systemImage: inLibrary ? "heart.fill" : "heart")
+                        .foregroundStyle(inLibrary ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                }
+                .disabled(inLibrary || model.extensions.busy)
+                .help(inLibrary ? "In your library" : "Add manga to library")
+            }
             Menu {
                 Button("Reader Settings…") { showSettings = true }
                 if model.readerLayout.layout == .double { Toggle("First Page Alone", isOn: $model.readerLayout.soloCover) }

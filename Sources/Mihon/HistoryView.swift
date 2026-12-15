@@ -44,10 +44,10 @@ struct HistoryView<Entry: View>: View {
         let calendar = Calendar.current
         let days = Dictionary(grouping: model.history) { calendar.startOfDay(for: $0.opened ?? .distantPast) }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(dayTitle(day)).font(.title2.bold())
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(dayTitle(day)).font(.title3.bold())
                         MangaGrid(list: list) {
                             ForEach(days[day] ?? []) { item in
                                 entry(item) { removing = item }
@@ -55,7 +55,7 @@ struct HistoryView<Entry: View>: View {
                         }
                     }
                 }
-            }.padding(24)
+            }.padding(18)
         }
         .overlay { if days.isEmpty { ContentUnavailableView.search(text: model.query) } }
         .searchable(text: $model.query, prompt: "Search history")

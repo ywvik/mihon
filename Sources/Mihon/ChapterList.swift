@@ -342,7 +342,7 @@ struct ChapterList: View {
                     title: isFollowed ? "In library" : "Add to library",
                     symbol: isFollowed ? "heart.fill" : "heart",
                     active: isFollowed,
-                    disabled: !isFollowed && chapters.isEmpty,
+                    disabled: false,
                     action: onFollow
                 )
             }
