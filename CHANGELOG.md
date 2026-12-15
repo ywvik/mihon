@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Open, search and bookmark online chapters from the reader sidebar. Going back can now download a previous chapter and open its last page.
+- Follow your saved chapter filters and sort order while reading and downloading ahead. Reader Settings lets you skip duplicate releases and stay with the same translation group when possible.
+
 - Inverted horizontal and vertical scrolling for page turns, zoomed pages and long strips, with or without Natural Scrolling.
 
 - Save chapter filters, sorting and display choices for each manga, or use them as defaults. See chapter numbers, upload dates and your place in a chapter. Android backups now bring over chapter numbers, dates and translation groups.

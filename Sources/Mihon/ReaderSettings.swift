@@ -68,6 +68,11 @@ struct ReaderSettings: Codable, Equatable {
     var pan = true
     var zoomWide = false
     var animate = true
+    var skipFilteredChapters: Bool?
+    var skipFiltered: Bool {
+        get { skipFilteredChapters ?? true }
+        set { skipFilteredChapters = newValue }
+    }
     var skipDuplicates = false
     var transition = false
     var flash = false
@@ -242,8 +247,12 @@ struct ReaderPreferencesView: View {
             Toggle("Show page actions on right-click", isOn: $model.readerSettings.contextActions)
             Toggle("Animate page transitions", isOn: $model.readerSettings.animate)
             Toggle("Show chapter transition", isOn: $model.readerSettings.transition)
-            Toggle("Skip chapters with the same title", isOn: $model.readerSettings.skipDuplicates)
             Stepper("Auto turn · \(model.library.preferences.seconds) seconds", value: $model.library.preferences.seconds, in: 2...120)
+        }
+        Section("Chapter navigation") {
+            Toggle("Skip filtered chapters", isOn: $model.readerSettings.skipFiltered)
+            Toggle("Skip duplicate chapters", isOn: $model.readerSettings.skipDuplicates)
+                .help("Prefer the current translation group when a chapter has several releases.")
             Toggle("Skip completed chapters", isOn: Binding(get: { model.library.preferences.skipCompleted == true },
                                                             set: { model.library.preferences.skipCompleted = $0 }))
         }

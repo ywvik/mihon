@@ -88,7 +88,7 @@ final class LibraryModel {
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
     var secondHalf = false
     var proposedChapter: ChapterDestination?
-    var waitingForChapter: URL?
+    var waitingForChapter: ChapterRequest?
     var queuedStream: ChapterStream?
     @ObservationIgnored var preparedChapter: (id: URL, task: Task<Document, Error>)?
     var zoom = 1.0

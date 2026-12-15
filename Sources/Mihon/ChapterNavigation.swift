@@ -1,25 +1,58 @@
 import AppKit
 
-enum ChapterDestination {
+struct ChapterRequest {
+    let origin: URL
+    let previous: Bool
+
+    func startPage(for chapter: Chapter) -> Int {
+        previous ? chapter.count - 1 : 0
+    }
+}
+
+private enum ReleaseKey: Hashable {
+    case number(Double)
+    case title(String)
+}
+
+enum ChapterDestination: Identifiable {
     case saved(Chapter, previous: Bool)
-    case online(DownloadJob)
+    case online(DownloadJob, previous: Bool = false)
 
     var id: URL {
         switch self {
         case .saved(let chapter, _): chapter.id
-        case .online(let job): job.id
+        case .online(let job, _): job.id
+        }
+    }
+
+    var origin: URL? {
+        switch self {
+        case .saved(let chapter, _): chapter.origin
+        case .online(let job, _): job.id
+        }
+    }
+
+    func isRead(in library: Library) -> Bool {
+        switch self {
+        case .saved(let chapter, _): chapter.completed
+        case .online(let job, _): library.onlineRead?.contains(job.id) == true
         }
     }
 
     var title: String {
         switch self {
         case .saved(let chapter, _): chapter.title
-        case .online(let job): job.chapter.name
+        case .online(let job, _): job.chapter.name
         }
     }
 }
 
 extension LibraryModel {
+    func chapterRequest(for chapter: Chapter) -> ChapterRequest? {
+        guard let waitingForChapter, waitingForChapter.origin == chapter.origin else { return nil }
+        return waitingForChapter
+    }
+
     func sourceChapters(for key: String) -> (OnlineManga, [OnlineChapter])? {
         if let manga = extensions.title, manga.seriesKey == key, !extensions.chapters.isEmpty {
             return (manga, extensions.chapters)
@@ -28,36 +61,73 @@ extension LibraryModel {
         return (entry.manga, entry.chapters)
     }
 
-    func destination(_ delta: Int) -> ChapterDestination? {
-        guard let current else { return nil }
+    func readerChapters(for item: Chapter) -> [ChapterDestination] {
         let skipRead = library.preferences.skipCompleted == true
         let skipDuplicates = readerSettings.skipDuplicates
-        if delta == 1, let key = current.onlineSeries, let link = current.chapterLink,
-           let (manga, chapters) = sourceChapters(for: key),
-           let position = chapters.firstIndex(where: { $0.url == link }) {
-            // Sources list newest first. A downloaded chapter further ahead must not hide a gap.
-            for item in chapters[..<position].reversed() {
-                if item.url == link || (skipDuplicates && item.name == current.title) { continue }
-                let job = DownloadJob(manga: manga, chapter: item)
-                let origin = job.id
-                let saved = library.chapters.first { $0.origin == origin }
-                if skipRead && (saved?.completed ?? (library.onlineRead?.contains(origin) == true)) { continue }
-                if let saved, FileManager.default.fileExists(atPath: saved.url.path) {
-                    return .saved(saved, previous: false)
+        guard let key = item.onlineSeries, let link = item.chapterLink,
+              let (manga, chapters) = sourceChapters(for: key),
+              let selected = chapters.first(where: { $0.url == link }) else {
+            return series.compactMap { chapter in
+                if chapter.id != item.id {
+                    if skipRead && chapter.completed { return nil }
+                    if skipDuplicates && chapter.title == item.title { return nil }
                 }
-                if !downloadedOnly && manga.id >= 0 { return .online(job) }
+                return .saved(chapter, previous: false)
             }
-            return nil
         }
 
-        let candidates = series.filter { chapter in
-            if chapter.id == current.id { return true }
-            if skipRead && chapter.completed { return false }
-            return !skipDuplicates || chapter.title != current.title
+        let options = library.readerOptions(for: key)
+        let local = library.chaptersByOrigin
+        let filtered = options.filtered(chapters, query: "", manga: manga, local: local,
+                                        completed: library.onlineRead ?? [], stars: library.starredChapters ?? [],
+                                        keeping: link, skipRead: skipRead)
+        var links = Set<String>()
+        var destinations = [ChapterDestination]()
+        var releases = [ReleaseKey: (index: Int, chapter: OnlineChapter)]()
+        for chapter in options.readingOrder(filtered) where links.insert(chapter.url).inserted {
+            let job = DownloadJob(manga: manga, chapter: chapter)
+            let target: ChapterDestination
+            if chapter.url == link {
+                target = .saved(item, previous: false)
+            } else if let saved = local[job.id], FileManager.default.fileExists(atPath: saved.url.path) {
+                target = .saved(saved, previous: false)
+            } else if !downloadedOnly && manga.id >= 0 {
+                target = .online(job)
+            } else {
+                continue
+            }
+            if skipDuplicates {
+                let release = chapter.number.map(ReleaseKey.number) ?? .title(chapter.name)
+                if let existing = releases[release] {
+                    let sameGroup = chapter.scanlator == selected.scanlator
+                    let switchGroup = existing.chapter.scanlator != selected.scanlator && sameGroup
+                    if chapter.url == link || (existing.chapter.url != link && switchGroup) {
+                        releases[release] = (existing.index, chapter)
+                        destinations[existing.index] = target
+                    }
+                    continue
+                }
+                releases[release] = (destinations.count, chapter)
+            }
+            destinations.append(target)
         }
+        return destinations
+    }
+
+    func destination(_ delta: Int) -> ChapterDestination? {
+        guard let current else { return nil }
+        let candidates = readerChapters(for: current)
         guard let index = candidates.firstIndex(where: { $0.id == current.id }),
               candidates.indices.contains(index + delta) else { return nil }
-        return .saved(candidates[index + delta], previous: delta < 0)
+        switch candidates[index + delta] {
+        case .saved(let chapter, _): return .saved(chapter, previous: delta < 0)
+        case .online(let job, _): return .online(job, previous: delta < 0)
+        }
+    }
+
+    func canPrefetch(_ manga: OnlineManga) -> Bool {
+        // A background download would remove the very chapter we plan to open.
+        library.readerOptions(for: manga.seriesKey).downloaded != .no
     }
 
     func prepareNextChapter() {
@@ -74,8 +144,8 @@ extension LibraryModel {
                 return book
             }
             preparedChapter = (chapter.id, task)
-        case .online(let job):
-            guard library.preferences.downloadAhead != 0,
+        case .online(let job, _):
+            guard library.preferences.downloadAhead != 0, canPrefetch(job.manga),
                   extensions.api != nil || extensions.runtime.installed else { return }
             enqueue(job.manga, chapters: [job.chapter])
         }
@@ -101,10 +171,10 @@ extension LibraryModel {
         switch destination {
         case .saved(let chapter, let previous):
             open(chapter.id, at: previous ? Int.max : 0, continuing: !previous)
-        case .online(let job):
+        case .online(let job, let previous):
             if let saved = library.chapters.first(where: { $0.origin == job.id }),
                FileManager.default.fileExists(atPath: saved.url.path) {
-                open(saved.id, at: 0, continuing: true)
+                open(saved.id, at: previous ? Int.max : 0, continuing: !previous)
                 return
             }
             if downloadTask == nil && library.queue?.contains(where: { $0.failure == nil }) == true {
@@ -113,7 +183,7 @@ extension LibraryModel {
                 return
             }
             library.queue?.removeAll { $0.id == job.id && $0.failure != nil }
-            waitingForChapter = job.id
+            waitingForChapter = ChapterRequest(origin: job.id, previous: previous)
             loading = true
             enqueue(job.manga, chapters: [job.chapter])
             if queuedStream?.chapter.origin == job.id { queuedStream?.presentIfReady(in: self) }

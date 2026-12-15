@@ -32,6 +32,12 @@ extension Library {
         subscriptions?[series.id] = series
     }
 
+    mutating func toggleChapterBookmark(_ origin: URL) {
+        var stars = starredChapters ?? []
+        if !stars.insert(origin).inserted { stars.remove(origin) }
+        starredChapters = stars
+    }
+
     mutating func mark(_ origins: Set<URL>, read: Bool) {
         var completed = onlineRead ?? []
         if read { completed.formUnion(origins) } else { completed.subtract(origins) }

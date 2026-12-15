@@ -59,20 +59,30 @@ struct ChapterOptions: Codable, Equatable {
     }
 
     func filtered(_ chapters: [OnlineChapter], query: String, manga: OnlineManga,
-                  local: [URL: Chapter], completed: Set<URL>, stars: Set<URL>) -> [OnlineChapter] {
+                  local: [URL: Chapter], completed: Set<URL>, stars: Set<URL>,
+                  keeping link: String? = nil, skipRead: Bool = false) -> [OnlineChapter] {
         chapters.filter { item in
+            if item.url == link { return true }
             if !group.isEmpty && item.scanlator != group { return false }
             if !query.isEmpty && !item.name.localizedCaseInsensitiveContains(query)
                 && !item.title(numberOnly: true).localizedCaseInsensitiveContains(query) { return false }
-            guard filtersStatus else { return true }
+            guard filtersStatus || skipRead else { return true }
             let origin = manga.origin(for: item)
             let saved = local[origin]
-            guard read.matches(saved?.completed ?? completed.contains(origin)),
-                  bookmarked.matches(stars.contains(origin)) else { return false }
+            let finished = saved?.completed ?? completed.contains(origin)
+            guard !(skipRead && finished), read.matches(finished), bookmarked.matches(stars.contains(origin)) else {
+                return false
+            }
             if downloaded == .all { return true }
             let available = saved.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
             return downloaded.matches(available)
         }
+    }
+
+    func readingOrder(_ chapters: [OnlineChapter]) -> [OnlineChapter] {
+        var ascending = self
+        ascending.descending = false
+        return ascending.ordered(chapters)
     }
 
     func ordered(_ chapters: [OnlineChapter]) -> [OnlineChapter] {
@@ -94,6 +104,18 @@ struct ChapterOptions: Codable, Equatable {
 }
 
 extension Library {
+    var chaptersByOrigin: [URL: Chapter] {
+        chapters.reduce(into: [:]) { result, item in
+            if let origin = item.origin { result[origin] = item }
+        }
+    }
+
+    func readerOptions(for series: String) -> ChapterOptions {
+        var settings = options(for: series)
+        if !preferences.reader.skipFiltered { settings.clearFilters() }
+        return settings
+    }
+
     func options(for series: String) -> ChapterOptions {
         chapterOptions?[series] ?? defaultChapterOptions ?? ChapterOptions()
     }

@@ -123,6 +123,88 @@ final class FollowingTests: XCTestCase {
         XCTAssertNil(model.destination(1))
     }
 
+    @MainActor
+    func testReaderKeepsCurrentChapterAndFollowsSavedFiltersBothWays() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        let chapters = (1...5).reversed().map(chapter)
+        let entry = FollowedSeries(manga: manga, source: "Sample", chapters: chapters)
+        model.library.follow(entry)
+        var current = Chapter(url: home.url)
+        current.onlineSeries = entry.id
+        current.origin = manga.origin(for: chapter(3))
+        current.chapterLink = chapter(3).url
+        current.completed = true
+        model.library.add([current])
+        model.active = current.id
+        let first = manga.origin(for: chapter(1))
+        let last = manga.origin(for: chapter(5))
+        model.library.toggleChapterBookmark(first)
+        model.library.toggleChapterBookmark(last)
+        model.library.setOptions(ChapterOptions(bookmarked: .yes), for: entry.id)
+        XCTAssertTrue(model.readerSettings.skipFiltered)
+        XCTAssertEqual(model.readerChapters(for: current).map(\.id), [first, current.id, last])
+        XCTAssertEqual(model.destination(-1)?.id, first)
+        XCTAssertEqual(model.destination(1)?.id, last)
+        model.library.toggleChapterBookmark(last)
+        XCTAssertNil(model.destination(1))
+        model.readerSettings.skipFiltered = false
+        model.library.preferences.skipCompleted = true
+        model.library.mark([manga.origin(for: chapter(2))], read: true)
+        XCTAssertEqual(model.destination(-1)?.id, first)
+        XCTAssertEqual(model.destination(1)?.id, manga.origin(for: chapter(4)))
+        model.save()
+        let restored = LibraryModel(home: home.url)
+        XCTAssertFalse(restored.readerSettings.skipFiltered)
+        XCTAssertEqual(restored.library.starredChapters, [first])
+        XCTAssertEqual(restored.library.options(for: entry.id).bookmarked, .yes)
+        model.downloadedOnly = true
+        XCTAssertEqual(model.readerChapters(for: current).map(\.id), [current.id])
+    }
+
+    @MainActor
+    func testReaderPrefersMatchingTranslationsAndDownloadsInReadingOrder() throws {
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        func release(_ id: Int, _ number: Double, _ group: String) -> OnlineChapter {
+            OnlineChapter(id: id, index: id, name: "Release \(id)", pageCount: 4,
+                          scanlator: group, url: "/\(id)", chapterNumber: number)
+        }
+        let selected = release(3, 1, "A")
+        let preferred = release(4, 1.5, "A")
+        let alternate = release(2, 1.5, "B")
+        let last = release(5, 2, "B")
+        let chapters = [selected, release(1, 1, "B"), last, alternate, preferred, preferred]
+        let entry = FollowedSeries(manga: manga, source: "Sample", chapters: chapters)
+        model.library.follow(entry)
+        var current = Chapter(url: home.url)
+        current.onlineSeries = entry.id
+        current.origin = manga.origin(for: selected)
+        current.chapterLink = selected.url
+        model.library.add([current])
+        model.active = current.id
+        model.readerSettings.skipDuplicates = true
+        model.library.setOptions(ChapterOptions(sort: .number), for: entry.id)
+        let expected = [current.id, manga.origin(for: preferred), manga.origin(for: last)]
+        XCTAssertEqual(model.readerChapters(for: current).map(\.id), expected)
+        model.library.preferences.downloadAhead = 2
+        model.library.queue = [DownloadJob(manga: manga, chapter: selected)]
+        model.downloadAhead(after: current)
+        XCTAssertEqual(model.library.queue?.map(\.chapter.id), [3, 4, 5])
+        model.readerSettings.skipDuplicates = false
+        XCTAssertEqual(model.readerChapters(for: current).count, 5)
+        model.library.setOptions(ChapterOptions(group: "B", sort: .number, descending: false), for: entry.id)
+        XCTAssertEqual(model.destination(1)?.id, manga.origin(for: release(1, 1, "B")))
+        model.readerSettings.skipDuplicates = true
+        XCTAssertEqual(model.destination(1)?.id, manga.origin(for: alternate))
+        model.readerSettings.skipDuplicates = false
+        model.library.setOptions(ChapterOptions(downloaded: .no, sort: .number), for: entry.id)
+        model.library.queue = []
+        model.downloadAhead(after: current)
+        XCTAssertTrue(model.library.queue?.isEmpty == true)
+        XCTAssertEqual(model.destination(1)?.id, manga.origin(for: release(1, 1, "B")))
+    }
+
     func testChangeSourceTransfersOnlyUnambiguousProgress() throws {
         var library = Library()
         let next = OnlineManga(id: 8, title: "River", author: nil, description: nil, sourceId: "10", url: "/river")

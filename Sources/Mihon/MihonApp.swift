@@ -171,7 +171,7 @@ struct RootView: View {
                 HStack {
                     ProgressView().controlSize(.small)
                     if model.waitingForChapter != nil {
-                        Text("Opening next chapter…")
+                        Text("Opening chapter…")
                         Button("Cancel") { model.cancelChapterWait() }
                     } else {
                         Text(model.loading ? "Opening manga…" : "Scanning library…")

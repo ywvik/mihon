@@ -98,14 +98,14 @@ final class ChapterStream {
         if !page.isMissing { remaining -= 1 }
         if presented {
             if model.active == chapter.id { model.document = book }
-        } else if model.stream === self || (model.waitingForChapter != nil && model.waitingForChapter == chapter.origin) {
+        } else if model.stream === self || model.chapterRequest(for: chapter) != nil {
             presentIfReady(in: model)
         }
     }
 
     func presentIfReady(in model: LibraryModel) {
-        let continuing = model.waitingForChapter != nil && model.waitingForChapter == chapter.origin
-        let start = continuing ? 0 : chapter.page
+        let request = model.chapterRequest(for: chapter)
+        let start = request?.startPage(for: chapter) ?? chapter.page
         guard !presented, !book.pages[start].pending, remaining < chapter.count else { return }
         presented = true
         var item = chapter
@@ -113,7 +113,7 @@ final class ChapterStream {
         model.library.add([item])
         if let origin = item.origin { model.library.importedPages?.removeValue(forKey: origin) }
         model.seriesDetail = nil
-        model.open(item.id, at: start, continuing: continuing)
+        model.open(item.id, at: start, continuing: request?.previous == false)
     }
 
     func finish(in model: LibraryModel) {

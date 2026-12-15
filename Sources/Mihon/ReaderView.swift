@@ -125,7 +125,6 @@ struct ReaderView: View {
     @State private var flash: Color?
     @State private var turns = 0
     @State private var awake: NSObjectProtocol?
-    @State private var chapterSearch = ""
 
     private var prefs: Preferences { model.library.preferences }
     private var settings: ReaderSettings { prefs.reader }
@@ -144,7 +143,7 @@ struct ReaderView: View {
     var body: some View {
         HStack(spacing: 0) {
             if model.showChapters && !model.immersive {
-                chapters.frame(width: 245)
+                ReaderChapters(model: model, item: item).frame(width: 260)
                 Divider()
             }
             VStack(spacing: 0) {
@@ -381,37 +380,6 @@ struct ReaderView: View {
             .padding(.horizontal, 18).frame(height: 39)
             .modifier(ReaderBar())
             .environment(\.colorScheme, settings.background == .white ? .light : .dark)
-    }
-
-    private var chapters: some View {
-        VStack(alignment: .leading) {
-            TextField("Find chapter", text: $chapterSearch).textFieldStyle(.roundedBorder).padding(.horizontal)
-            List {
-                if !item.bookmarks.isEmpty {
-                    Section("Bookmarks") {
-                        ForEach(item.bookmarks.sorted(), id: \.self) { index in
-                            HStack {
-                                Button("Page \(index + 1)") { model.go(index) }
-                                Spacer()
-                                Button { model.bookmark(index) } label: { Image(systemName: "xmark") }
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-                Section("Chapters") {
-                    ForEach(model.series.filter { chapterSearch.isEmpty || $0.title.localizedCaseInsensitiveContains(chapterSearch) }) { chapter in
-                        Button { model.open(chapter.id) } label: {
-                            HStack {
-                                Text(chapter.title).lineLimit(2)
-                                Spacer()
-                                if chapter.completed { Image(systemName: "checkmark.circle") }
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).foregroundStyle(chapter.id == item.id ? Color.accentColor : .primary)
-                    }
-                }
-            }
-        }.padding(.top, 12)
     }
 }
 

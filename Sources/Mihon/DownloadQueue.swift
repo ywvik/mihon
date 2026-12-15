@@ -14,12 +14,18 @@ enum ChapterDownload {
 extension LibraryModel {
     func downloadAhead(after item: Chapter) {
         let count = library.preferences.downloadAhead ?? 0
-        guard count > 0, !incognito, !downloadedOnly, let key = item.onlineSeries, let link = item.chapterLink,
-              let (manga, chapters) = sourceChapters(for: key), manga.id >= 0,
-              let position = chapters.firstIndex(where: { $0.url == link }), position > 0 else { return }
-        let next = chapters[..<position].reversed().prefix(min(count, 5))
-        let unread = next.filter { library.onlineRead?.contains(manga.origin(for: $0)) != true }
-        enqueue(manga, chapters: unread)
+        guard count > 0, !incognito, !downloadedOnly, let key = item.onlineSeries,
+              let (manga, _) = sourceChapters(for: key), manga.id >= 0, canPrefetch(manga) else { return }
+        let chapters = readerChapters(for: item)
+        guard let position = chapters.firstIndex(where: { $0.id == item.id }) else { return }
+        let next = chapters.dropFirst(position + 1).prefix(min(count, 5))
+        let unread = next.compactMap { destination -> OnlineChapter? in
+            guard case .online(let job, _) = destination, library.onlineRead?.contains(job.id) != true else {
+                return nil
+            }
+            return job.chapter
+        }
+        if !unread.isEmpty { enqueue(manga, chapters: unread) }
     }
 
     private var existingDownloads: Set<URL> {
@@ -90,7 +96,9 @@ extension LibraryModel {
                 return
             }
             while !Task.isCancelled {
-                let requested = waitingForChapter.flatMap { origin in library.queue?.first { $0.id == origin && $0.failure == nil } }
+                let requested = waitingForChapter.flatMap { request in
+                    library.queue?.first { $0.id == request.origin && $0.failure == nil }
+                }
                 guard let job = requested ?? library.queue?.first(where: { $0.failure == nil }) else { break }
                 downloadProgress = job.chapter.name
                 do {
@@ -104,7 +112,7 @@ extension LibraryModel {
                     }
                 } catch {
                     if Task.isCancelled { return }
-                    if waitingForChapter == job.id {
+                    if waitingForChapter?.origin == job.id {
                         cancelChapterWait()
                         self.error = "Could not open \(job.chapter.name). \(error.localizedDescription)"
                     }

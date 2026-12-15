@@ -406,6 +406,41 @@ final class ExtensionTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviousOnlineChapterOpensAtLastPageAndStopsAutoplay() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixturePages.self]
+        let api = ExtensionAPI(port: 39702, password: "test", configuration: config)
+        let home = try ScratchFolder()
+        let model = LibraryModel(home: home.url)
+        try await model.extensions.reload(api)
+        let manga = OnlineManga(id: 2, title: "Series", author: nil, description: nil, sourceId: "3", url: "/series")
+        let first = OnlineChapter(id: 1, index: 2, name: "One", pageCount: 8, scanlator: nil, url: "/one")
+        let second = OnlineChapter(id: 2, index: 1, name: "Two", pageCount: 2, scanlator: nil, url: "/two")
+        model.library.follow(FollowedSeries(manga: manga, source: "Fixture", chapters: [second, first]))
+        var current = Chapter(url: home.url)
+        current.onlineSeries = manga.seriesKey
+        current.origin = manga.origin(for: second)
+        current.chapterLink = second.url
+        model.library.add([current])
+        model.active = current.id
+        model.autoplay = true
+        model.readerSettings.transition = true
+        model.chapter(-1, fromPage: true)
+        let previous = try XCTUnwrap(model.proposedChapter)
+        XCTAssertEqual(previous.id, manga.origin(for: first))
+        XCTAssertNil(model.library.queue)
+        model.openChapter(previous)
+        await model.downloadTask?.value
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.autoplay)
+        XCTAssertNil(model.waitingForChapter)
+        XCTAssertEqual(model.current?.origin, manga.origin(for: first))
+        XCTAssertEqual(model.page, 7)
+        XCTAssertEqual(model.destination(1)?.id, current.id)
+        model.close()
+    }
+
+    @MainActor
     func testFailedNextChapterKeepsTheReaderOnItsCurrentPage() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixturePages.self]

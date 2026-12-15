@@ -12,9 +12,7 @@ struct ChapterList: View {
     @State private var confirmBatch = false
 
     var body: some View {
-        let local = model.library.chapters.reduce(into: [URL: Chapter]()) { result, item in
-            if let origin = item.origin { result[origin] = item }
-        }
+        let local = model.library.chaptersByOrigin
         let queued = Set((model.library.queue ?? []).map(\.id))
         let groups = Set(chapters.compactMap(\.scanlator)).filter { !$0.isEmpty }.sorted()
         let stars = model.library.starredChapters ?? []
@@ -157,15 +155,21 @@ struct ChapterList: View {
     @ViewBuilder
     private func startReading(local: [URL: Chapter], completed: Set<URL>, queued: Set<URL>) -> some View {
         let key = manga.seriesKey
-        let latest = local.values.filter { $0.onlineSeries == key && $0.opened != nil && !$0.completed }
-            .max { ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast) }
+        let options = model.library.readerOptions(for: key)
+        let eligible = options.filtered(chapters, query: "", manga: manga, local: local,
+                                        completed: completed, stars: model.library.starredChapters ?? [])
+        let links = Set(eligible.map(\.url))
+        let latest = local.values.filter { item in
+            item.onlineSeries == key && item.opened != nil && !item.completed
+                && links.contains(item.chapterLink ?? "")
+        }.max { ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast) }
         if let latest, FileManager.default.fileExists(atPath: latest.url.path) {
             Button {
                 model.seriesDetail = nil
                 model.open(latest.id)
             } label: { Label("Resume · \(latest.title)", systemImage: "play.fill").lineLimit(1) }
                 .buttonStyle(.link)
-        } else if let next = chapters.last(where: { chapter in
+        } else if let next = options.readingOrder(eligible).first(where: { chapter in
             let origin = manga.origin(for: chapter)
             return !(local[origin]?.completed ?? completed.contains(origin))
         }) {
@@ -184,7 +188,8 @@ struct ChapterList: View {
                     .disabled(saved == nil && (model.extensions.busy || queued.contains(origin)))
             }
         } else {
-            Label("All caught up", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            Label(options.hasFilters ? "No matching unread chapters" : "All caught up",
+                  systemImage: "checkmark.circle").foregroundStyle(.secondary)
         }
     }
 
@@ -239,9 +244,7 @@ struct ChapterList: View {
             }
             Spacer()
             Button {
-                var stars = model.library.starredChapters ?? []
-                if !stars.insert(origin).inserted { stars.remove(origin) }
-                model.library.starredChapters = stars
+                model.library.toggleChapterBookmark(origin)
             } label: { Image(systemName: starred ? "bookmark.fill" : "bookmark") }.buttonStyle(.plain).help("Bookmark chapter")
             Menu {
                 Button(read ? "Mark as Unread" : "Mark as Read") { mark([item], read: !read) }

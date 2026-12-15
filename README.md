@@ -42,6 +42,19 @@ titles, Mihon uses the open source list or the chapter list of a followed series
 chapter for offline reading. Change **Settings → General → Download upcoming chapters** to start
 earlier or turn off automatic downloads. Incognito and Downloaded Only skip automatic downloads.
 
+Press **⌘I** to search the chapter sidebar. For a followed title or a title open in Browse,
+the cloud icon marks chapters you can download and read. The bookmark beside an online
+chapter also appears in the series window. **⌘[** opens the previous chapter at its last
+page, even if it still needs to download. **⌘]** opens the next chapter at its first page.
+
+Under **Reader Settings → General → Chapter navigation**, **Skip filtered chapters** is on
+by default. It applies the series’ saved filters to navigation, the sidebar and automatic
+downloads. The current chapter stays visible. Reading order follows the series’ sort field
+from oldest to newest or lowest to highest, even when the chapter list is reversed.
+**Skip duplicate chapters** prefers the current translation group when several releases
+have the same chapter number. With **Not Downloaded** selected, chapters download when
+you open them so they stay in the list until you reach them.
+
 Open the gear at the lower right for **Reading mode**, **General** and **Custom filter**. The pin saves
 mode, direction, scale and pairing for the series. Tap zones, border cropping, wide-page handling and
 display settings are shared, with separate controls for paged and long-strip reading.
