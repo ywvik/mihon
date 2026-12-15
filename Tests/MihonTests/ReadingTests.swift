@@ -806,4 +806,90 @@ final class ReadingTests: XCTestCase {
         try await click(NSPoint(x: footerRings[8].midX, y: footerRings[8].midY - 10))
         XCTAssertTrue(model.immersive)
     }
+
+    @MainActor
+    func testLibraryGroupsChaptersInListViewAndOpensLocalSeriesPage() async throws {
+        _ = NSApplication.shared
+        let temp = try ScratchFolder()
+        let seriesA = temp.url.appendingPathComponent("Nano Machine", isDirectory: true)
+        let seriesB = temp.url.appendingPathComponent("Overgeared", isDirectory: true)
+        for index in 1...3 {
+            try makePages(in: seriesA.appendingPathComponent("Chapter \(index)", isDirectory: true))
+            try makePages(in: seriesB.appendingPathComponent("Chapter \(349 + index)", isDirectory: true))
+        }
+
+        let model = LibraryModel(home: temp.url)
+        model.library.add(try Documents.discover(seriesA))
+        model.library.add(try Documents.discover(seriesB))
+        for chapter in model.library.chapters {
+            model.edit(chapter.id) { item in
+                if item.series == "Overgeared" || item.title != "Chapter 3" {
+                    item.completed = true
+                    item.opened = Date(timeIntervalSince1970: 100)
+                } else {
+                    item.page = 1
+                    item.opened = Date(timeIntervalSince1970: 200)
+                }
+            }
+        }
+
+        let previousListStyle = UserDefaults.standard.bool(forKey: "listStyle")
+        UserDefaults.standard.set(true, forKey: "listStyle")
+        defer { UserDefaults.standard.set(previousListStyle, forKey: "listStyle") }
+
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1000, height: 700),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: RootView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        defer { model.close(); window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        func findFocusRings(_ view: NSView) -> [NSView] {
+            var rings = [NSView]()
+            if String(describing: type(of: view)).contains("FocusRingView") { rings.append(view) }
+            for subview in view.subviews { rings += findFocusRings(subview) }
+            return rings
+        }
+
+        func click(_ point: NSPoint) async throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ))
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            if let leftover = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01),
+                                              inMode: .default, dequeue: true) {
+                window.sendEvent(leftover)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        // Only 2 grouped manga rows (Nano Machine and Overgeared), not 6 chapter rows.
+        let allFrames: [NSRect] = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        let mangaRows = allFrames
+            .filter { $0.width > 400 && $0.height >= 50 && $0.height <= 90 }
+            .sorted { $0.midY > $1.midY }
+        XCTAssertEqual(mangaRows.count, 2)
+
+        // Clicking Nano Machine opens its Android-style LocalSeriesView chapter page.
+        try await click(NSPoint(x: mangaRows[0].midX, y: mangaRows[0].midY))
+        XCTAssertEqual(model.selectedSeries?.lastPathComponent, "Nano Machine")
+
+        try await Task.sleep(for: .milliseconds(200))
+        let seriesRings = findFocusRings(host).map { $0.convert($0.bounds, to: nil) }
+        // Floating Resume FAB sits at bottom-right of LocalSeriesView.
+        let fab = try XCTUnwrap(seriesRings.first { $0.minX > 800 && $0.minY < 60 && $0.width >= 70 })
+        try await click(NSPoint(x: fab.midX, y: fab.midY))
+        XCTAssertEqual(model.current?.title, "Chapter 3")
+    }
 }

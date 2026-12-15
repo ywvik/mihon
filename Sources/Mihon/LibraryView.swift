@@ -9,14 +9,50 @@ struct LibraryView: View {
     @AppStorage("coverSize") private var coverSize = 148.0
     @AppStorage("listStyle") private var listStyle = false
 
-    private var subtitleText: String {
-        guard ![.extensions, .browse, .more].contains(model.shelf) else { return "" }
-        let items = visibleItems
-        let follows = model.matchingSeries
-        var parts = [String]()
-        if !follows.isEmpty { parts.append("\(follows.count) followed") }
-        if !items.isEmpty { parts.append("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
-        return parts.joined(separator: " · ")
+    private enum LibraryItem: Identifiable {
+        case followed(FollowedSeries, local: [Chapter])
+        case series(URL, [Chapter])
+        case single(Chapter)
+
+        var id: String {
+            switch self {
+            case .followed(let entry, _): "followed:\(entry.id)"
+            case .series(let folder, _): "series:\(folder.absoluteString)"
+            case .single(let item): "single:\(item.id.absoluteString)"
+            }
+        }
+
+        var sortTitle: String {
+            switch self {
+            case .followed(let entry, _): entry.manga.title
+            case .series(let folder, let chapters):
+                chapters.first(where: { !$0.series.isEmpty })?.series ?? folder.lastPathComponent
+            case .single(let item): item.series.isEmpty ? item.title : item.series
+            }
+        }
+
+        var latestAdded: Date {
+            switch self {
+            case .followed(_, let local): local.map(\.added).max() ?? .distantPast
+            case .series(_, let chapters): chapters.map(\.added).max() ?? .distantPast
+            case .single(let item): item.added
+            }
+        }
+
+        var latestOpened: Date {
+            switch self {
+            case .followed(_, let local): local.compactMap(\.opened).max() ?? .distantPast
+            case .series(_, let chapters): chapters.compactMap(\.opened).max() ?? .distantPast
+            case .single(let item): item.opened ?? .distantPast
+            }
+        }
+    }
+
+    private var groupsManga: Bool {
+        switch model.shelf {
+        case .library, .favorites, .category: true
+        default: false
+        }
     }
 
     private var visibleItems: [Chapter] {
@@ -24,6 +60,81 @@ struct LibraryView: View {
             guard let folder = model.selectedSeries else { return true }
             return item.url.deletingLastPathComponent() == folder
         }
+    }
+
+    private var continueItems: [Chapter] {
+        var seen = Set<String>()
+        return visibleItems.filter { seen.insert($0.seriesIdentifier).inserted }
+    }
+
+    private var groupedLibraryItems: [LibraryItem] {
+        let items = visibleItems
+        let follows = model.matchingSeries
+        let followedKeys = Set(follows.map(\.id))
+        var localByFollow = [String: [Chapter]]()
+        var standalone = [Chapter]()
+
+        for item in items {
+            if let key = item.sourceSeriesKey, followedKeys.contains(key) {
+                localByFollow[key, default: []].append(item)
+            } else {
+                standalone.append(item)
+            }
+        }
+
+        var result = [LibraryItem]()
+        for entry in follows {
+            result.append(.followed(entry, local: localByFollow[entry.id] ?? []))
+        }
+
+        let byFolder = Dictionary(grouping: standalone) { item in
+            item.series.isEmpty ? item.url : item.url.deletingLastPathComponent()
+        }
+        for (folder, chapters) in byFolder {
+            if chapters.count > 1 || (chapters.count == 1 && !chapters[0].series.isEmpty) {
+                result.append(.series(folder, chapters))
+            } else if let only = chapters.first {
+                result.append(.single(only))
+            }
+        }
+
+        return result.sorted { first, second in
+            switch model.order {
+            case .title:
+                return first.sortTitle.localizedStandardCompare(second.sortTitle) == .orderedAscending
+            case .newest:
+                if first.latestAdded != second.latestAdded { return first.latestAdded > second.latestAdded }
+                return first.sortTitle.localizedStandardCompare(second.sortTitle) == .orderedAscending
+            case .recent:
+                if first.latestOpened != second.latestOpened { return first.latestOpened > second.latestOpened }
+                return first.sortTitle.localizedStandardCompare(second.sortTitle) == .orderedAscending
+            }
+        }
+    }
+
+    private var subtitleText: String {
+        guard ![.extensions, .browse, .more].contains(model.shelf) else { return "" }
+        if model.selectedSeries != nil {
+            let items = visibleItems
+            let unread = items.filter { !$0.completed }.count
+            let count = items.count == 1 ? "1 chapter" : "\(items.count) chapters"
+            return unread == 0 ? "\(count) · Completed" : "\(count) · \(unread) unread"
+        }
+        if groupsManga {
+            let count = groupedLibraryItems.count
+            guard count > 0 else { return "" }
+            return "\(count) manga"
+        }
+        if model.shelf == .current {
+            let count = continueItems.count
+            return count == 0 ? "" : "\(count) in progress"
+        }
+        let items = visibleItems
+        let follows = model.matchingSeries
+        var parts = [String]()
+        if !follows.isEmpty { parts.append("\(follows.count) updated") }
+        if !items.isEmpty { parts.append("\(items.count) " + (items.count == 1 ? "chapter" : "chapters")) }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -54,7 +165,7 @@ struct LibraryView: View {
             .toolbar {
                 if model.selectedSeries != nil {
                     ToolbarItem(placement: .navigation) {
-                        Button("All Series", systemImage: "chevron.backward") {
+                        Button("Library", systemImage: "chevron.backward") {
                             model.selectedSeries = nil
                             model.query = ""
                         }.keyboardShortcut("[")
@@ -70,24 +181,27 @@ struct LibraryView: View {
                         }
                     }
                     ToolbarItemGroup {
-                        if model.shelf != .history {
+                        if model.shelf != .history && model.selectedSeries == nil {
                             Button { model.checkUpdates() } label: {
                                 Label("Check for New Chapters", systemImage: "arrow.clockwise")
                             }.disabled(!model.canCheck).help("Check library (⌘R)")
                         }
-                        Menu {
-                            if ![.updates, .history].contains(model.shelf) {
-                                Picker("Sort by", selection: $model.order) {
-                                    ForEach(Ordering.allCases) { Text($0.rawValue).tag($0) }
-                                }.pickerStyle(.inline)
-                                if model.shelf == .library {
-                                    Toggle("Hide Completed", isOn: $model.library.preferences.hideRead)
+                        if model.selectedSeries == nil {
+                            Menu {
+                                if ![.updates, .history, .current].contains(model.shelf) {
+                                    Picker("Sort by", selection: $model.order) {
+                                        ForEach(Ordering.allCases) { Text($0.rawValue).tag($0) }
+                                    }.pickerStyle(.inline)
+                                    if model.shelf == .library {
+                                        Toggle("Hide Completed", isOn: $model.library.preferences.hideRead)
+                                    }
+                                    Divider()
                                 }
-                                Divider()
-                            }
-                            Button("Larger Covers") { coverSize = min(260, coverSize + 20) }.disabled(listStyle || coverSize >= 260)
-                            Button("Smaller Covers") { coverSize = max(110, coverSize - 20) }.disabled(listStyle || coverSize <= 110)
-                        } label: { Label("Display Options", systemImage: "slider.horizontal.3") }
+                                Button("Larger Covers") { coverSize = min(260, coverSize + 20) }.disabled(listStyle || coverSize >= 260)
+                                Button("Smaller Covers") { coverSize = max(110, coverSize - 20) }.disabled(listStyle || coverSize <= 110)
+                            } label: { Label("Display Options", systemImage: "slider.horizontal.3") }
+                                .menuIndicator(.hidden)
+                        }
                     }
                 }
                 ToolbarItem {
@@ -97,7 +211,7 @@ struct LibraryView: View {
                         }.help(model.downloadProgress.isEmpty ? "Downloads" : model.downloadProgress)
                     }
                 }
-                if collectionShelf && model.shelf != .history {
+                if collectionShelf && model.shelf != .history && model.selectedSeries == nil {
                     ToolbarItem {
                         Button { model.choose() } label: { Label("Add Manga", systemImage: "plus") }.help("Add manga (⌘O)")
                     }
@@ -148,12 +262,19 @@ struct LibraryView: View {
             }
         case .library where model.library.chapters.isEmpty && model.library.following.isEmpty:
             WelcomeView(model: model)
-        default: collection.searchable(text: $model.query, prompt: "Search manga")
+        default:
+            if let folder = model.selectedSeries {
+                LocalSeriesView(model: model, folder: folder, chapters: visibleItems) { item in
+                    menu(item)
+                }
+            } else {
+                collection.searchable(text: $model.query, prompt: "Search manga")
+            }
         }
     }
 
     @ViewBuilder private var collection: some View {
-        let items = visibleItems
+        let items = model.shelf == .current ? continueItems : visibleItems
         let follows = model.matchingSeries
         if items.isEmpty && follows.isEmpty {
             if !model.query.isEmpty {
@@ -170,62 +291,165 @@ struct LibraryView: View {
                 } actions: { Button("Show Completed") { model.library.preferences.hideRead = false } }
             }
         } else {
+            let list = listStyle || model.shelf == .bookmarks
             ScrollView {
-                if model.shelf == .library && model.selectedSeries == nil && model.query.isEmpty {
-                    let recent = model.recentSeries
-                    if !recent.isEmpty { ReadingShelf(model: model, items: recent) }
-                }
-                if !follows.isEmpty {
-                    FollowingView(model: model, entries: follows)
-                    if !items.isEmpty {
-                        Text("On This Mac").font(.title3.bold())
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
-                    }
-                }
-                let list = listStyle || model.selectedSeries != nil || model.shelf == .bookmarks
-                MangaGrid(list: list) {
-                    if !list && model.shelf == .library && model.query.isEmpty {
-                        let groups = Dictionary(grouping: items) { $0.series.isEmpty ? $0.url : $0.url.deletingLastPathComponent() }
-                        ForEach(items) { item in
-                            let key = item.series.isEmpty ? item.url : item.url.deletingLastPathComponent()
-                            if let chapters = groups[key], chapters.count > 1 {
-                                if item.id == chapters.first?.id { seriesCard(key, chapters: chapters) }
-                            } else {
-                                chapterEntry(item, list: false)
+                if groupsManga {
+                    MangaGrid(list: list) {
+                        ForEach(groupedLibraryItems) { entry in
+                            switch entry {
+                            case .followed(let followed, let local):
+                                followedEntry(followed, local: local, list: list)
+                            case .series(let folder, let chapters):
+                                seriesEntry(folder, chapters: chapters, list: list)
+                            case .single(let item):
+                                chapterEntry(item, list: list)
                             }
                         }
-                    } else {
-                        ForEach(items) { item in chapterEntry(item, list: list) }
+                    }.padding(.horizontal, 18).padding(.vertical, list ? 8 : 14)
+                } else {
+                    if !follows.isEmpty {
+                        FollowingView(model: model, entries: follows)
+                        if !items.isEmpty {
+                            Text("On This Mac").font(.title3.bold())
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
+                        }
                     }
-                }.padding(.horizontal, 18).padding(.vertical, list ? 6 : 14)
+                    MangaGrid(list: list) {
+                        ForEach(items) { item in chapterEntry(item, list: list) }
+                    }.padding(.horizontal, 18).padding(.vertical, list ? 8 : 14)
+                }
             }.id(model.shelf)
         }
     }
 
-    private func seriesCard(_ folder: URL, chapters: [Chapter]) -> some View {
-        let ordered = chapters.sorted(by: LibraryModel.compare)
-        let remaining = ordered.filter { !$0.completed }
-        let latest = remaining.filter { $0.opened != nil }.max {
+    private func followedEntry(_ entry: FollowedSeries, local: [Chapter], list: Bool) -> some View {
+        let completed = model.library.onlineRead ?? []
+        let localByOrigin = Dictionary(local.compactMap { item in item.origin.map { ($0, item) } },
+                                       uniquingKeysWith: { first, _ in first })
+        let unread = entry.chapters.filter { chapter in
+            let origin = entry.manga.origin(for: chapter)
+            return !(localByOrigin[origin]?.completed ?? completed.contains(origin))
+        }.count
+        let inProgress = local.filter { $0.opened != nil && !$0.completed }.max {
             ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast)
         }
-        let next = latest ?? remaining.first ?? ordered[0]
-        return VStack(alignment: .leading, spacing: 8) {
-            MangaEntry(list: false, cover: MangaCover(model: model, item: ordered[0]),
-                       title: folder.lastPathComponent, subtitle: "",
-                       caption: remaining.isEmpty ? "Completed" : "\(remaining.count) unread",
-                       open: { model.selectedSeries = folder }) {
-                Label(String(chapters.count), systemImage: "square.stack.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .liquidGlass(in: Capsule(), tint: .black.opacity(0.48))
-                    .environment(\.colorScheme, .dark)
-                    .allowsHitTesting(false)
-            }
-            Button { model.open(next.id, at: remaining.isEmpty ? 0 : nil) } label: {
-                Label(next.title, systemImage: "play.fill").font(.callout).lineLimit(1)
-            }.buttonStyle(.link).help("Read \(next.title)")
+        let subtitle: String = if let inProgress {
+            "\(inProgress.title) · Page \(inProgress.page + 1) of \(inProgress.count)"
+        } else if entry.source != entry.manga.title {
+            entry.source
+        } else {
+            entry.manga.author ?? ""
         }
+        let countLabel = entry.chapters.count == 1 ? "1 chapter" : "\(entry.chapters.count) chapters"
+        let caption: String = if !entry.pending.isEmpty {
+            "\(entry.pending.count) new · \(countLabel)"
+        } else if unread > 0 {
+            "\(unread) unread · \(countLabel)"
+        } else {
+            "Completed · \(countLabel)"
+        }
+        let badge: String? = !entry.pending.isEmpty ? "\(entry.pending.count) new" : (unread > 0 ? "\(unread)" : nil)
+        return MangaEntry(
+            list: list,
+            cover: MangaCover(model: model, manga: entry.manga),
+            title: entry.manga.title,
+            subtitle: subtitle,
+            caption: caption,
+            progress: inProgress?.progress,
+            badge: list ? nil : badge,
+            open: { model.seriesDetail = entry }
+        ) {
+            if let inProgress {
+                resumeButton(inProgress, list: list)
+            }
+            if list, let badge {
+                Text(badge)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor, in: Capsule())
+            }
+        }
+    }
+
+    private func seriesEntry(_ folder: URL, chapters: [Chapter], list: Bool) -> some View {
+        let ordered = chapters.sorted(by: LibraryModel.compare)
+        let remaining = ordered.filter { !$0.completed }
+        let inProgress = remaining.filter { $0.opened != nil }.max {
+            ($0.opened ?? .distantPast) < ($1.opened ?? .distantPast)
+        }
+        let next = inProgress ?? remaining.first ?? ordered[0]
+        let title = ordered.first(where: { !$0.series.isEmpty })?.series ?? folder.lastPathComponent
+        let isFavorite = ordered.contains(where: \.favorite)
+        let subtitle: String = if let inProgress {
+            "\(inProgress.title) · Page \(inProgress.page + 1) of \(inProgress.count)"
+        } else if let firstUnread = remaining.first {
+            firstUnread.title
+        } else {
+            ordered.last?.title ?? ""
+        }
+        let countLabel = chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters"
+        let caption = remaining.isEmpty ? "Completed · \(countLabel)" : "\(remaining.count) unread · \(countLabel)"
+        let badge = remaining.isEmpty ? nil : "\(remaining.count)"
+        return MangaEntry(
+            list: list,
+            cover: MangaCover(model: model, item: ordered[0]),
+            title: title,
+            subtitle: subtitle,
+            caption: caption,
+            progress: inProgress?.progress,
+            badge: list ? nil : badge,
+            open: { model.selectedSeries = folder }
+        ) {
+            if !remaining.isEmpty {
+                resumeButton(next, list: list)
+            }
+            favoriteButton(favorite: isFavorite, list: list) {
+                let target = !isFavorite
+                for item in chapters { model.edit(item.id) { $0.favorite = target } }
+            }
+            if list {
+                Menu {
+                    seriesMenu(folder, chapters: ordered, next: next, restarting: remaining.isEmpty, favorite: isFavorite)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+            }
+        }
+        .contextMenu {
+            seriesMenu(folder, chapters: ordered, next: next, restarting: remaining.isEmpty, favorite: isFavorite)
+        }
+    }
+
+    @ViewBuilder
+    private func seriesMenu(_ folder: URL, chapters: [Chapter], next: Chapter, restarting: Bool, favorite: Bool) -> some View {
+        Button(restarting ? "Read Again" : "Continue Reading") {
+            model.open(next.id, at: restarting ? 0 : nil)
+        }
+        Button("View Chapters") { model.selectedSeries = folder }
+        Divider()
+        Button(favorite ? "Remove from Favorites" : "Add to Favorites") {
+            let target = !favorite
+            for item in chapters { model.edit(item.id) { $0.favorite = target } }
+        }
+        Button(restarting ? "Mark All Unread" : "Mark All Completed") {
+            let markRead = !restarting
+            for item in chapters {
+                model.edit(item.id) {
+                    $0.completed = markRead
+                    if !markRead { $0.page = 0; $0.opened = nil }
+                }
+            }
+        }
+        Divider()
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
     }
 
     private func chapterEntry(_ item: Chapter, list: Bool, removeHistory: (() -> Void)? = nil) -> some View {
@@ -233,7 +457,7 @@ struct LibraryView: View {
         let subtitle = item.series.isEmpty ? item.author : item.title
         return MangaEntry(list: list, cover: MangaCover(model: model, item: item),
                           title: title, subtitle: subtitle, caption: detail(item),
-                          progress: item.opened == nil ? nil : item.progress,
+                          progress: item.opened != nil && !item.completed ? item.progress : nil,
                           open: { model.open(item.id) }) {
             if model.shelf == .bookmarks {
                 Menu("\(item.bookmarks.count) saved") {
@@ -242,30 +466,81 @@ struct LibraryView: View {
                     }
                 }.fixedSize()
             }
-            Button { model.edit(item.id) { $0.favorite.toggle() } } label: {
-                Image(systemName: item.favorite ? "heart.fill" : "heart")
+            if model.shelf == .current {
+                resumeButton(item, list: list)
+            }
+            favoriteButton(favorite: item.favorite, list: list) {
+                model.edit(item.id) { $0.favorite.toggle() }
+            }
+            if let removeHistory {
+                Button(action: removeHistory) {
+                    if list {
+                        Image(systemName: "trash")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
+                            .contentShape(Circle())
+                            .environment(\.colorScheme, .dark)
+                    }
+                }.buttonStyle(.plain).help("Remove from History")
+            } else if list {
+                Menu { menu(item) } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+            }
+        }.contextMenu { menu(item) }
+    }
+
+    private func resumeButton(_ chapter: Chapter, list: Bool) -> some View {
+        Button { model.open(chapter.id) } label: {
+            if list {
+                Label("Resume", systemImage: "play.fill")
+                    .font(.caption.weight(.semibold))
+            } else {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .liquidGlass(in: Circle(), interactive: true, tint: .accentColor)
+                    .contentShape(Circle())
+                    .environment(\.colorScheme, .dark)
+            }
+        }
+        .modifier(ResumeButtonStyle(list: list))
+        .help("Read \(chapter.title)")
+    }
+
+    private func favoriteButton(favorite: Bool, list: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if list {
+                Image(systemName: favorite ? "heart.fill" : "heart")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(favorite ? AnyShapeStyle(.pink) : AnyShapeStyle(.secondary))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            } else {
+                Image(systemName: favorite ? "heart.fill" : "heart")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(item.favorite ? .pink : .white)
+                    .foregroundStyle(favorite ? .pink : .white)
                     .frame(width: 28, height: 28)
                     .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
                     .contentShape(Circle())
                     .environment(\.colorScheme, .dark)
-            }.buttonStyle(.plain).help(item.favorite ? "Remove from favorites" : "Favorite")
-            if let removeHistory {
-                Button(action: removeHistory) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .liquidGlass(in: Circle(), interactive: true, tint: .black.opacity(0.48))
-                        .contentShape(Circle())
-                        .environment(\.colorScheme, .dark)
-                }.buttonStyle(.plain).help("Remove from History")
-            } else if list {
-                Menu { menu(item) } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize()
             }
-        }.contextMenu { menu(item) }
+        }.buttonStyle(.plain).help(favorite ? "Remove from favorites" : "Favorite")
     }
 
     private func detail(_ item: Chapter) -> String {
@@ -314,5 +589,17 @@ struct LibraryView: View {
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         ShareLink(item: item.url)
         Button("Remove from Library…", role: .destructive) { removing = item }
+    }
+}
+
+private struct ResumeButtonStyle: ViewModifier {
+    let list: Bool
+
+    func body(content: Content) -> some View {
+        if list {
+            content.buttonStyle(.bordered).controlSize(.small)
+        } else {
+            content.buttonStyle(.plain)
+        }
     }
 }
