@@ -377,12 +377,6 @@ struct ReaderView: View {
             }.labelsHidden().pickerStyle(.segmented)
         }
         ToolbarItemGroup {
-            Menu {
-                ReadingModePicker(layout: $model.readerLayout)
-            } label: {
-                Label("Reading Mode", systemImage: model.readerLayout.layout.isHorizontal
-                      ? (model.readerLayout.rtl ? "arrow.left.to.line" : "arrow.right.to.line") : "arrow.down.to.line")
-            }.help(model.readerLayout.mode.rawValue)
             Button { model.reloadChapter() } label: {
                 if model.reloadTask != nil {
                     ProgressView().controlSize(.small)
@@ -410,6 +404,7 @@ struct ReaderView: View {
             }
             Menu {
                 Button("Reader Settings…") { showSettings = true }
+                if model.readerLayout.layout.isHorizontal { Toggle("Right to Left", isOn: $model.readerLayout.rtl) }
                 if model.readerLayout.layout == .double { Toggle("First Page Alone", isOn: $model.readerLayout.soloCover) }
                 Picker("Background", selection: $model.readerSettings.background) {
                     ForEach(ReaderBackground.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -426,6 +421,7 @@ struct ReaderView: View {
                 Button("Toggle Full Screen") { NSApp.keyWindow?.toggleFullScreen(nil) }
                 Button("Keyboard Shortcuts") { model.showHelp = true }
             } label: { Label("Reader Options", systemImage: "ellipsis.circle") }
+            .menuIndicator(.hidden)
         }
     }
 

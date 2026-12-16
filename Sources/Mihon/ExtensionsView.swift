@@ -178,7 +178,7 @@ struct ExtensionsView: View {
                     Button("Install from File…") { chooseFile(api) }
                     Button("Stop Extension Helper") { model.pauseDownloads(); center.stop() }
                 } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("More options").accessibilityLabel("More options")
             }
         }
