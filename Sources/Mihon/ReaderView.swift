@@ -245,8 +245,8 @@ struct ReaderView: View {
             }
         }
         .navigationTitle(item.title)
-        .navigationSubtitle([model.incognito ? "Incognito" : nil, item.series.isEmpty ? nil : item.series,
-                             model.usesSeriesLayout ? "Custom Layout" : nil].compactMap { $0 }.joined(separator: " · "))
+        .navigationSubtitle([model.incognito ? "Incognito" : nil, item.series.isEmpty ? nil : item.series]
+            .compactMap { $0 }.joined(separator: " · "))
         .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
             if NSApp.isActive && NSApp.mainWindow?.isKeyWindow == true { model.recordReadingTime(10) }
         }
@@ -377,9 +377,6 @@ struct ReaderView: View {
             }.labelsHidden().pickerStyle(.segmented)
         }
         ToolbarItemGroup {
-            Button { model.usesSeriesLayout.toggle() } label: {
-                Label("Remember Layout for This Series", systemImage: model.usesSeriesLayout ? "pin.fill" : "pin")
-            }.help(model.usesSeriesLayout ? "Use default layout (⇧⌘L)" : "Remember layout for this series (⇧⌘L)")
             Menu {
                 ReadingModePicker(layout: $model.readerLayout)
             } label: {

@@ -317,7 +317,7 @@ final class ReadingTests: XCTestCase {
     }
 
     @MainActor
-    func testSeriesLayoutsFollowChaptersAndRestoreDefaults() throws {
+    func testSeriesLayoutsFollowChaptersAutomatically() throws {
         let temp = try ScratchFolder()
         let model = LibraryModel(home: temp.url)
         model.library.preferences.layout = .double
@@ -326,7 +326,6 @@ final class ReadingTests: XCTestCase {
         let other = Chapter(url: temp.url.appendingPathComponent("different/1.cbz"), series: "Book")
         model.library.add([first, next, other])
         model.active = first.id
-        model.usesSeriesLayout = true
         model.readerLayout.layout = .strip
         model.readerLayout.rtl = false
         model.readerLayout.scale = .width
@@ -341,10 +340,6 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(restored.readerLayout.layout, .strip)
         XCTAssertEqual(restored.readerLayout.scale, .width)
         XCTAssertFalse(restored.readerLayout.rtl)
-        restored.usesSeriesLayout = false
-        XCTAssertEqual(restored.readerLayout.layout, .double)
-        restored.readerLayout.soloCover = true
-        XCTAssertTrue(restored.library.preferences.soloCover)
         restored.close()
         restored.readerLayout.layout = .single
         XCTAssertEqual(restored.library.preferences.layout, .double)

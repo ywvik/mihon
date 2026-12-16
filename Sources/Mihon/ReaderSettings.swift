@@ -204,10 +204,7 @@ struct ReaderPreferencesView: View {
     }
 
     @ViewBuilder private var reading: some View {
-        Section(inReader && model.usesSeriesLayout ? "For this series" : "Default reading mode") {
-            if inReader {
-                Toggle("Remember layout for this series", isOn: $model.usesSeriesLayout)
-            }
+        Section(inReader ? "For this series" : "Default reading mode") {
             ReadingModePicker(layout: $layout)
             if layout.layout == .double {
                 Toggle("First page alone", isOn: $layout.soloCover)

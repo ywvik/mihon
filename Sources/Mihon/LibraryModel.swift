@@ -411,18 +411,6 @@ final class LibraryModel {
 
     private var layoutKey: String? { current?.seriesIdentifier }
 
-    var usesSeriesLayout: Bool {
-        get { layoutKey.flatMap { library.seriesLayouts?[$0] } != nil }
-        set {
-            guard let layoutKey else { return }
-            if newValue {
-                if library.seriesLayouts == nil { library.seriesLayouts = [:] }
-                let defaults = SeriesLayout(library.preferences)
-                library.seriesLayouts?[layoutKey] = defaults
-            } else { library.seriesLayouts?.removeValue(forKey: layoutKey) }
-        }
-    }
-
     var readerLayout: SeriesLayout {
         get {
             if let layoutKey, let custom = library.seriesLayouts?[layoutKey] { return custom }
@@ -430,11 +418,8 @@ final class LibraryModel {
         }
         set {
             guard let layoutKey else { return }
-            if library.seriesLayouts?[layoutKey] != nil {
-                library.seriesLayouts?[layoutKey] = newValue
-            } else {
-                library.preferences.defaultLayout = newValue
-            }
+            if library.seriesLayouts == nil { library.seriesLayouts = [:] }
+            library.seriesLayouts?[layoutKey] = newValue
         }
     }
 
