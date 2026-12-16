@@ -703,7 +703,17 @@ struct LibraryView: View {
             }.contextMenu {
                 Button("Open Manga") { model.selectedSeries = nil; model.selectedFollowedKey = entry.id }
                 if let cur = item.inProgress { Button("Continue Reading") { model.open(cur.id) } }
+                Button("Check for Updates") { model.checkUpdates(only: entry.id) }.disabled(!model.canCheck)
+                if entry.manga.id >= 0 && item.unread > 0 {
+                    Button("Download Unread Chapters") {
+                        let candidates = model.downloadCandidates(entry.manga, chapters: entry.chapters, choice: .unread(nil))
+                        if !candidates.isEmpty { model.enqueue(entry.manga, chapters: candidates) }
+                    }
+                }
                 Divider()
+                Button(item.unread == 0 ? "Mark All Unread" : "Mark All Read") {
+                    model.markChapters(Set(entry.chapters.map(entry.manga.origin)), read: item.unread > 0)
+                }
                 Menu("Categories") {
                     ForEach(model.categories, id: \.self) { name in
                         Toggle(name, isOn: Binding(get: { entry.categories.contains(name) }, set: { enable in
@@ -715,6 +725,11 @@ struct LibraryView: View {
                     Button("Manage Categories…") { model.showCategories = true }
                 }
                 Button("Select") { selectingLibrary = true; selectedLibraryIDs.insert(item.id) }
+                Divider()
+                Button("Remove from Library", role: .destructive) {
+                    model.library.subscriptions?.removeValue(forKey: entry.id)
+                    if model.selectedFollowedKey == entry.id { model.selectedFollowedKey = nil }
+                }
             }
 
         case .series(let folder, let chapters):

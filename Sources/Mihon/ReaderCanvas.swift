@@ -977,6 +977,11 @@ final class ReaderScrollView: NSScrollView {
 
     override func scrollWheel(with input: NSEvent) {
         let event = input.readerScrollEvent
+        if event.modifierFlags.contains(.command), event.scrollingDeltaY != 0 {
+            let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.008 : event.scrollingDeltaY * 0.06
+            model.magnify(exp(step))
+            return
+        }
         if mode.layout.isStrip {
             super.scrollWheel(with: event)
             return

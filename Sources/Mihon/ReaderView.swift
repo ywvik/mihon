@@ -170,6 +170,7 @@ struct ReaderView: View {
     let item: Chapter
     let document: Document
     @State private var pageText = ""
+    @State private var scrubbingPage: Int?
     @State private var pinch = 1.0
     @State private var showSettings = false
     @State private var showHint = false
@@ -182,8 +183,12 @@ struct ReaderView: View {
     private var verticalSlider: Bool { settings.navigatorModes.contains(model.readerLayout.mode) }
     private var pages: [Int] { model.visible }
     private var nearbyPages: [Int] {
-        guard !model.readerLayout.layout.isStrip, let first = pages.min(), let last = pages.max() else { return [] }
-        return [last + 1, last + 2, first - 1].filter { document.pages.indices.contains($0) }
+        if model.readerLayout.layout.isStrip {
+            let current = item.page
+            return [current + 1, current + 2, current + 3, current - 1].filter { document.pages.indices.contains($0) }
+        }
+        guard let first = pages.min(), let last = pages.max() else { return [] }
+        return [last + 1, last + 2, last + 3, first - 1].filter { document.pages.indices.contains($0) }
     }
 
     private var pageLabel: String {
@@ -227,6 +232,10 @@ struct ReaderView: View {
                                     .allowsHitTesting(false)
                             }
                             if !model.immersive {
+                                if let previewPage = scrubbingPage, document.pages.indices.contains(previewPage) {
+                                    scrubPreview(for: previewPage)
+                                        .transition(.scale(scale: 0.94).combined(with: .opacity))
+                                }
                                 LiquidGlassGroup {
                                     footer
                                         .frame(maxWidth: 760)
@@ -236,6 +245,7 @@ struct ReaderView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.bottom, 14)
+                        .animation(.snappy(duration: 0.18), value: scrubbingPage != nil)
                         .animation(.snappy(duration: 0.22), value: model.immersive)
                     }
                     .simultaneousGesture(MagnifyGesture().onChanged { gesture in
@@ -339,12 +349,60 @@ struct ReaderView: View {
         }.allowsHitTesting(false)
     }
 
+    private func scrubPreview(for index: Int) -> some View {
+        let page = document.pages[index]
+        let thumb = PageCache.shared.preview(for: page)
+        return VStack(spacing: 6) {
+            if let thumb {
+                Image(decorative: thumb, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 110, maxHeight: 156)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            HStack(spacing: 5) {
+                if item.bookmarks.contains(index) {
+                    Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(.tint)
+                }
+                Text("Page \(index + 1) of \(document.pages.count)")
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+            }
+            .foregroundStyle(settings.background == .white ? Color.black : Color.white)
+        }
+        .padding(8)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                     tint: settings.background == .white ? .white.opacity(0.4) : .black.opacity(0.55))
+        .environment(\.colorScheme, settings.background == .white ? .light : .dark)
+        .allowsHitTesting(false)
+    }
+
     private var slider: some View {
-        Slider(value: Binding(get: { Double(item.page) }, set: { model.go(Int($0.rounded())) }),
-               in: 0...Double(max(1, item.count - 1)), step: 1)
-            .disabled(item.count == 1)
-            .environment(\.layoutDirection, !verticalSlider && model.readerLayout.reversed ? .rightToLeft : .leftToRight)
-            .accessibilityLabel("Page")
+        Slider(
+            value: Binding(
+                get: { Double(scrubbingPage ?? item.page) },
+                set: { newValue in
+                    let target = Int(newValue.rounded())
+                    if scrubbingPage != nil {
+                        scrubbingPage = target
+                    } else {
+                        model.go(target)
+                    }
+                }
+            ),
+            in: 0...Double(max(1, item.count - 1)),
+            step: 1,
+            onEditingChanged: { editing in
+                if editing {
+                    scrubbingPage = item.page
+                } else if let target = scrubbingPage {
+                    scrubbingPage = nil
+                    model.go(target)
+                }
+            }
+        )
+        .disabled(item.count == 1)
+        .environment(\.layoutDirection, !verticalSlider && model.readerLayout.reversed ? .rightToLeft : .leftToRight)
+        .accessibilityLabel("Page")
     }
 
     private func verticalNavigator(_ size: CGSize) -> some View {

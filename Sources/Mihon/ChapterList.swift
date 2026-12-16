@@ -45,6 +45,10 @@ struct ChapterList: View {
             guard let saved = local[origin], onDisk.contains(saved.id), model.isManagedDownload(saved) else { return nil }
             return origin
         })
+        let readCount = chapters.reduce(0) { acc, ch in
+            let origin = manga.origin(for: ch)
+            return acc + ((local[origin]?.completed ?? completed.contains(origin)) ? 1 : 0)
+        }
         let resume = nextReadable(local: local, onDisk: onDisk, completed: completed, queued: queued)
 
         VStack(spacing: 0) {
@@ -58,7 +62,7 @@ struct ChapterList: View {
                             .background(.quaternary.opacity(0.14))
                         Divider()
                         VStack(spacing: 0) {
-                            chapterSectionBar(filteredCount: filtered.count, options: options)
+                            chapterSectionBar(filteredCount: filtered.count, readCount: readCount, options: options)
                             Divider()
                             chapterRows(ordered: ordered, local: local, onDisk: onDisk, queued: queued,
                                         completed: completed, stars: stars, options: options)
@@ -68,7 +72,7 @@ struct ChapterList: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             mangaHeader(compact: false)
-                            chapterSectionBar(filteredCount: filtered.count, options: options)
+                            chapterSectionBar(filteredCount: filtered.count, readCount: readCount, options: options)
                             Divider()
                             chapterRowsList(ordered: ordered, local: local, onDisk: onDisk, queued: queued,
                                             completed: completed, stars: stars, options: options)
@@ -125,8 +129,9 @@ struct ChapterList: View {
         if ordered.isEmpty {
             emptyState.frame(minHeight: 220)
         } else {
+            let showGaps = query.isEmpty && !options.hasFilters && (options.sort == .source || options.sort == .number)
             LazyVStack(spacing: 0) {
-                ForEach(ordered) { chapter in
+                ForEach(Array(ordered.enumerated()), id: \.element.id) { index, chapter in
                     let origin = manga.origin(for: chapter)
                     let saved = local[origin]
                     let savedExists = saved.map { onDisk.contains($0.id) } ?? false
@@ -152,7 +157,18 @@ struct ChapterList: View {
                             _ = model.deleteDownloads(for: [origin])
                         } : nil
                     )
-                    Divider().padding(.leading, 16)
+                    if showGaps, index + 1 < ordered.count,
+                       let missing = Self.chapterGap(between: chapter.number, and: ordered[index + 1].number), missing > 0 {
+                        HStack(spacing: 8) {
+                            Rectangle().fill(.separator).frame(height: 0.5)
+                            Text(missing == 1 ? "1 missing chapter" : "\(missing) missing chapters")
+                                .font(.caption2).foregroundStyle(.tertiary)
+                            Rectangle().fill(.separator).frame(height: 0.5)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 5)
+                    } else {
+                        Divider().padding(.leading, 16)
+                    }
                 }
             }
             .padding(.bottom, 72)
@@ -317,16 +333,33 @@ struct ChapterList: View {
         }
     }
 
-    private func chapterSectionBar(filteredCount: Int, options: ChapterOptions) -> some View {
+    static func chapterGap(between first: Double?, and second: Double?) -> Int? {
+        guard let first, let second else { return nil }
+        let delta = Int(floor(max(first, second))) - Int(floor(min(first, second))) - 1
+        return delta > 0 ? delta : nil
+    }
+
+    private func chapterSectionBar(filteredCount: Int, readCount: Int, options: ChapterOptions) -> some View {
         let countText = (options.hasFilters || !query.isEmpty)
             ? "\(filteredCount) of \(chapters.count) " + (chapters.count == 1 ? "chapter" : "chapters")
             : (chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters")
-        return HStack(spacing: 8) {
-            Text(countText).font(.subheadline.weight(.semibold))
-            Spacer()
-            CompactSearchField(placeholder: "Search chapters", text: $query, active: $searching)
-            if options.hasFilters {
-                Button("Clear Filters", action: clearFilters).buttonStyle(.borderless).font(.caption)
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(countText).font(.subheadline.weight(.semibold))
+                if readCount > 0 && !chapters.isEmpty {
+                    Text("· \(readCount) read").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer()
+                CompactSearchField(placeholder: "Search chapters", text: $query, active: $searching)
+                if options.hasFilters {
+                    Button("Clear Filters", action: clearFilters).buttonStyle(.borderless).font(.caption)
+                }
+            }
+            if readCount > 0 && !chapters.isEmpty {
+                ProgressView(value: Double(readCount), total: Double(chapters.count))
+                    .progressViewStyle(.linear)
+                    .controlSize(.mini)
+                    .tint(.accentColor)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 7)

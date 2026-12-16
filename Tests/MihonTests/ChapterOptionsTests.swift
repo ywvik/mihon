@@ -513,4 +513,14 @@ final class ChapterOptionsTests: XCTestCase {
         statsHost.frame = NSRect(x: 0, y: 0, width: 460, height: 520)
         statsHost.layoutSubtreeIfNeeded()
     }
+
+    func testChapterGapDetection() {
+        XCTAssertNil(ChapterList.chapterGap(between: 10, and: 11))
+        XCTAssertNil(ChapterList.chapterGap(between: 11, and: 10))
+        XCTAssertNil(ChapterList.chapterGap(between: 10, and: 10.5))
+        XCTAssertNil(ChapterList.chapterGap(between: 10.5, and: 11))
+        XCTAssertEqual(ChapterList.chapterGap(between: 10, and: 12), 1)
+        XCTAssertEqual(ChapterList.chapterGap(between: 15, and: 10), 4)
+        XCTAssertNil(ChapterList.chapterGap(between: nil, and: 5))
+    }
 }

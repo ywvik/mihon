@@ -143,6 +143,20 @@ struct ReaderCommands: Commands {
             Button("Restore Library…") { model.restore() }
             Button("Import Android Backup…") { model.importAndroidBackup() }.disabled(model.importing)
         }
+        CommandMenu("Navigate") {
+            let destinations: [(Shelf, String, KeyEquivalent)] = [
+                (.library, "Library", "1"),
+                (.updates, "Updates", "2"),
+                (.history, "History", "3"),
+                (.extensions, "Browse", "4"),
+                (.more, "More", "5"),
+            ]
+            ForEach(destinations, id: \.0) { shelf, label, key in
+                Button(label) { model.navigate(to: shelf) }
+                    .keyboardShortcut(key)
+            }
+            .disabled(model.active != nil)
+        }
         CommandMenu("Reader") {
             Group {
                 Button("Advance") { model.advance(1) }.keyboardShortcut(.space, modifiers: [])
@@ -240,12 +254,12 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Quick switcher", "⌘ K"), ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Reload chapter or check library for updates", "⌘ R"),
+        ("Quick switcher", "⌘ K"), ("Switch shelf (Library–More)", "⌘ 1 – 5"), ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Reload chapter or check library for updates", "⌘ R"),
         ("Turn in reading direction", "←  /  →"), ("Advance or go back", "↓ / ↑ · J / K · Space / ⇧ Space"),
         ("Next or previous chapter", "]  /  [  ·  ⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
         ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "M  /  ⌘ B"), ("Chapters and bookmarks", "⌘ I"),
         ("Two pages, single, long strip", "⌘ 1  /  2  /  3"), ("Vertical pages, strip with gaps", "⌘ 4  /  5"), ("Reverse reading direction", "⇧ ⌘ D"),
-        ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
+        ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ Scroll · ⌘ = / − / 0"),
         ("Hide controls", "F  /  ⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
     ]
     var body: some View {

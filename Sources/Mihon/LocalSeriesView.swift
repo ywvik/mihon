@@ -124,15 +124,27 @@ struct LocalSeriesView<RowMenu: View>: View {
     }
 
     private var sectionHeader: some View {
-        HStack(spacing: 8) {
-            Text(query.isEmpty ? (chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters")
-                 : "\(displayed.count) of \(chapters.count) chapters")
-                .font(.subheadline.weight(.semibold))
-            Spacer()
-            CompactSearchField(placeholder: "Search chapters", text: $query, active: $searching)
-            Button { descending.toggle() } label: {
-                Image(systemName: descending ? "arrow.down" : "arrow.up").frame(width: 24, height: 24).contentShape(Circle())
-            }.buttonStyle(.plain).foregroundStyle(.secondary).help(descending ? "Newest chapter first" : "First chapter first")
+        let readCount = chapters.count - remaining.count
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(query.isEmpty ? (chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters")
+                     : "\(displayed.count) of \(chapters.count) chapters")
+                    .font(.subheadline.weight(.semibold))
+                if readCount > 0 && !chapters.isEmpty {
+                    Text("· \(readCount) read").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer()
+                CompactSearchField(placeholder: "Search chapters", text: $query, active: $searching)
+                Button { descending.toggle() } label: {
+                    Image(systemName: descending ? "arrow.down" : "arrow.up").frame(width: 24, height: 24).contentShape(Circle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary).help(descending ? "Newest chapter first" : "First chapter first")
+            }
+            if readCount > 0 && !chapters.isEmpty {
+                ProgressView(value: Double(readCount), total: Double(chapters.count))
+                    .progressViewStyle(.linear)
+                    .controlSize(.mini)
+                    .tint(.accentColor)
+            }
         }
         .padding(.horizontal, 18).padding(.vertical, 7)
     }
