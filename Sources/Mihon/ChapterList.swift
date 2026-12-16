@@ -130,6 +130,7 @@ struct ChapterList: View {
             emptyState.frame(minHeight: 220)
         } else {
             let showGaps = query.isEmpty && !options.hasFilters && (options.sort == .source || options.sort == .number)
+            let pendingLinks = model.library.subscriptions?[manga.seriesKey]?.pending ?? []
             LazyVStack(spacing: 0) {
                 ForEach(Array(ordered.enumerated()), id: \.element.id) { index, chapter in
                     let origin = manga.origin(for: chapter)
@@ -141,6 +142,7 @@ struct ChapterList: View {
                         queued: queued.contains(origin),
                         streaming: saved != nil && model.stream?.chapter.id == saved?.id,
                         read: isRead, starred: stars.contains(origin),
+                        isNew: !isRead && pendingLinks.contains(chapter.url),
                         selecting: selecting, selected: selection.contains(chapter.id), options: options,
                         open: { openChapter(chapter, saved: savedExists ? saved : nil, queued: queued.contains(origin)) },
                         toggleSelect: { if !selection.insert(chapter.id).inserted { selection.remove(chapter.id) } },
@@ -511,6 +513,7 @@ private struct ChapterRowView: View {
     let streaming: Bool
     let read: Bool
     let starred: Bool
+    let isNew: Bool
     let selecting: Bool
     let selected: Bool
     let options: ChapterOptions
@@ -546,6 +549,7 @@ private struct ChapterRowView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
+                            if isNew { Circle().fill(Color.indigo).frame(width: 6, height: 6) }
                             if starred { Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(.tint) }
                             Text(item.title(numberOnly: options.numberOnly)).font(.subheadline.weight(.medium))
                                 .lineLimit(1).foregroundStyle(read ? .secondary : .primary)

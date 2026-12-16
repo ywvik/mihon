@@ -839,6 +839,11 @@ struct LibraryView: View {
                 CardActionButton(list: list, symbol: "play.fill", label: "Resume", tint: .accentColor, borderedInList: true,
                                  help: "Read \(item.title)") { model.open(item.id) }
             }
+            if model.shelf == .history, let key = item.sourceSeriesKey, let entry = model.library.subscriptions?[key] {
+                CardActionButton(list: list, symbol: "book.closed", help: "Open \(entry.manga.title)") {
+                    model.seriesDetail = entry
+                }
+            }
             if item.sourceSeriesKey != nil && !model.isInLibrary(item) {
                 CardActionButton(list: list, symbol: "plus", label: "Add to library", borderedInList: true,
                                  disabled: model.extensions.busy,

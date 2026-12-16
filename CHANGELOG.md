@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Kept unread new chapters in Updates when viewing a manga page (with an indigo new-chapter dot in the chapter list), added seamless infinite scroll in Browse sources, upgraded the Download Queue sheet with cover thumbnails and live reorder/cancel actions (including Cancel All for Manga), added cursor auto-hide during immersive reading, pre-decoded page 1 of streamed adjacent chapters for instant transitions, and added a quick Open Manga button on History entries.
 - Clicking any online or local chapter now opens the reader immediately on a black loading screen while pages load in the background (press `Esc` or `< Library` to cancel at any time).
 - Visual polish pass verified against live macOS window captures: multi-row wrapping genre tags (`FlowLayout`), vibrant accent progress bars and glowing `Resume` button, softer macOS-native row highlight and balanced titlebar/header in Studio 3-Pane, trailing fade on overflowing category tabs, no duplicate sidebar categories when category tabs are shown, distinct indigo badges for new updates, and mini cover thumbnails in the `⌘K` Quick Switcher.
 - Added Long Strip lookahead page prefetching for smoother webtoon scrolling, live page scrubbing preview above the reader slider, `⌘ + Scroll Wheel` smooth zooming, missing chapter gap indicators and reading progress bars on manga pages, direct Check for Updates / Download Unread / Mark All Read / Remove actions in Library context menus, and `⌘1`–`⌘5` shelf navigation shortcuts.

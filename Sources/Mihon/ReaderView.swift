@@ -277,6 +277,10 @@ struct ReaderView: View {
         .sheet(isPresented: $showSettings) { ReaderSettingsSheet(model: model) }
         .onChange(of: "\(item.id)-\(item.page)-\(model.viewerTransition.map { "\($0)" } ?? "")") {
             if settings.flash { turns += 1 }
+            if model.immersive { NSCursor.setHiddenUntilMouseMoves(true) }
+        }
+        .onChange(of: model.immersive) {
+            if model.immersive { NSCursor.setHiddenUntilMouseMoves(true) }
         }
         .task(id: turns) {
             flash = nil

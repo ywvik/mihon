@@ -111,7 +111,7 @@ struct SourceView: View {
             }
             ScrollView {
                 MangaGrid {
-                    ForEach(visible) { manga in
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, manga in
                         let inLibrary = model.library.subscriptions?[manga.seriesKey] != nil
                         let badges = inLibrary ? [CoverBadge("In library", tint: .accentColor)] : []
                         MangaEntry(list: false, cover: MangaCover(model: model, manga: manga),
@@ -119,6 +119,11 @@ struct SourceView: View {
                                    badges: badges,
                                    open: { center.select(manga, in: model) }) {}
                             .opacity(inLibrary ? 0.72 : 1)
+                            .onAppear {
+                                if index >= max(0, visible.count - 4), center.nextPage != nil, !center.busy {
+                                    center.fetch(more: true)
+                                }
+                            }
                     }
                 }.padding(.vertical, 8)
                 if visible.isEmpty && !center.results.isEmpty {
@@ -128,7 +133,13 @@ struct SourceView: View {
                         Button("Show All Titles") { model.library.hideFollowed = false }
                     }
                 }
-                if center.nextPage != nil { Button("Load More") { center.fetch(more: true) } }
+                if center.nextPage != nil {
+                    if center.busy {
+                        ProgressView().controlSize(.small).padding(.vertical, 12)
+                    } else {
+                        Button("Load More") { center.fetch(more: true) }.padding(.vertical, 8)
+                    }
+                }
             }.overlay {
                 if let failure = center.sourceFailure {
                     ContentUnavailableView {

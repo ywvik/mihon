@@ -514,8 +514,15 @@ extension LibraryModel {
             guard live.book.pages.indices.contains(entry), !live.book.pages[entry].pending, live.hasReadyPage else {
                 continue
             }
+            let wasLoaded = slot.state.isLoaded
             slot.state = .loaded(live.chapter, live.book)
             setAdjacentSlot(kind, slot)
+            if !wasLoaded {
+                let firstPage = live.book.pages[entry]
+                Task.detached(priority: .utility) {
+                    _ = await PageCache.shared.image(for: firstPage, limit: 2560)
+                }
+            }
         }
     }
 

@@ -349,10 +349,6 @@ struct SeriesDetail: View {
         .alert("Series", isPresented: Binding(get: { model.extensions.error != nil }, set: { _ in
             model.extensions.error = nil
         })) { Button("OK", role: .cancel) {} } message: { Text(model.extensions.error ?? "") }
-        .onDisappear {
-            model.library.subscriptions?[entry.id]?.pending.removeAll()
-            model.library.subscriptions?[entry.id]?.pendingDates = nil
-        }
     }
 
     private func libraryOptions(_ current: FollowedSeries) -> some View {

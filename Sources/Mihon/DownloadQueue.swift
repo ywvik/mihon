@@ -148,6 +148,7 @@ extension LibraryModel {
         downloadTask = Task {
             defer {
                 downloadTask = nil
+                activeDownloadID = nil
                 downloadProgress = ""
                 if waitingForChapter != nil { cancelChapterWait() }
             }
@@ -174,6 +175,7 @@ extension LibraryModel {
                     library.queue?.first { $0.id == origin && $0.failure == nil }
                 }
                 guard let job = requested ?? library.queue?.first(where: { $0.failure == nil }) else { break }
+                activeDownloadID = job.id
                 downloadProgress = job.chapter.name
                 do {
                     let saved = try await extensions.save(job.chapter, title: job.manga, api: client, in: self) { message in
@@ -214,12 +216,27 @@ struct DownloadList: View {
     @Bindable var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
 
+    private func removeJob(_ job: DownloadJob) {
+        if model.activeDownloadID == job.id { model.pauseDownloads() }
+        model.library.queue?.removeAll { $0.id == job.id }
+    }
+
+    private func cancelManga(_ seriesKey: String) {
+        let removingActive = model.library.queue?.contains { $0.id == model.activeDownloadID && $0.manga.seriesKey == seriesKey } == true
+        if removingActive { model.pauseDownloads() }
+        model.library.queue?.removeAll { $0.manga.seriesKey == seriesKey }
+    }
+
     var body: some View {
         let jobs = model.library.queue ?? []
         let running = model.downloadTask != nil
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Downloads").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Downloads").font(.title2.bold())
+                    Text(jobs.count == 1 ? "1 chapter queued" : "\(jobs.count) chapters queued")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if running {
                     Button("Pause") { model.pauseDownloads() }
@@ -231,27 +248,71 @@ struct DownloadList: View {
                 }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if running { Text(model.downloadProgress).lineLimit(1).foregroundStyle(.secondary) }
+            if running && !model.downloadProgress.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(model.downloadProgress).font(.callout).lineLimit(1).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
             List(jobs) { job in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(job.manga.title).font(.headline)
-                        Text(job.chapter.name)
-                        if let message = job.failure { Text(message).foregroundStyle(.orange) }
+                let isActive = running && model.activeDownloadID == job.id
+                HStack(spacing: 12) {
+                    MangaCover(model: model, manga: job.manga).frame(width: 34, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(job.manga.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(job.chapter.name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        if isActive {
+                            Text("Downloading…").font(.caption).foregroundStyle(.tint)
+                        } else if let message = job.failure {
+                            Text(message).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                        }
                     }
                     Spacer()
-                    Button("Move to Top") {
-                        model.library.queue?.removeAll { $0.id == job.id }
-                        model.library.queue?.insert(job, at: 0)
-                    }.disabled(jobs.first?.id == job.id)
-                    Button { model.library.queue?.removeAll { $0.id == job.id } } label: {
-                        Image(systemName: "xmark.circle")
-                    }.help("Remove from queue")
-                }.padding(.vertical, 4)
-            }.disabled(running)
-            if running { Text("Pause to reorder or remove chapters.").font(.caption).foregroundStyle(.secondary) }
-            else { Button("Clear Queue") { model.library.queue = [] } }
-        }.padding().frame(width: 540, height: 390)
+                    if isActive {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button {
+                            model.library.queue?.removeAll { $0.id == job.id }
+                            model.library.queue?.insert(job, at: 0)
+                        } label: {
+                            Image(systemName: "arrow.up.to.line")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(jobs.first?.id == job.id)
+                        .help("Move to top")
+                    }
+                    Button { removeJob(job) } label: {
+                        Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove from queue")
+                }
+                .padding(.vertical, 3)
+                .contextMenu {
+                    if !isActive && jobs.first?.id != job.id {
+                        Button("Move to Top") {
+                            model.library.queue?.removeAll { $0.id == job.id }
+                            model.library.queue?.insert(job, at: 0)
+                        }
+                    }
+                    Button("Remove Chapter", role: .destructive) { removeJob(job) }
+                    Button("Cancel All for \(job.manga.title)", role: .destructive) { cancelManga(job.manga.seriesKey) }
+                }
+            }
+            .listStyle(.inset)
+            HStack {
+                Button("Clear Queue", role: .destructive) {
+                    model.pauseDownloads()
+                    model.library.queue = []
+                }
+                Spacer()
+            }
+        }
+        .padding(18)
+        .frame(width: 560, height: 420)
         .onChange(of: jobs.isEmpty) { if jobs.isEmpty { dismiss() } }
     }
 }

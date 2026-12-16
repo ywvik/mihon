@@ -121,6 +121,7 @@ final class LibraryModel {
     }
     var seriesDetail: FollowedSeries?
     var downloadTask: Task<Void, Never>?
+    var activeDownloadID: URL?
     var downloadProgress = ""
     var showDownloads = false
     var showStorage = false

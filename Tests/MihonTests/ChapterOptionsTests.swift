@@ -563,5 +563,11 @@ final class ChapterOptionsTests: XCTestCase {
         model.openingChapter = OpeningChapter(title: "Chapter 2", series: "Series", canCancelExtension: true)
         model.cancelOpening()
         XCTAssertNil(model.openingChapter)
+
+        // Verify DownloadList renders cleanly with queued jobs.
+        model.library.queue = [DownloadJob(manga: manga, chapter: chapter(1, number: 1))]
+        let dlHost = NSHostingView(rootView: DownloadList(model: model))
+        dlHost.frame = NSRect(x: 0, y: 0, width: 560, height: 420)
+        dlHost.layoutSubtreeIfNeeded()
     }
 }
