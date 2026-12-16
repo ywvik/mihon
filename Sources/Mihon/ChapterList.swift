@@ -188,19 +188,19 @@ struct ChapterList: View {
                     ChapterSettings(model: model, series: manga.seriesKey, groups: groups)
                 }
                 Menu {
-                    if let onRefresh { Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh).disabled(model.extensions.busy) }
                     Button("Select Chapters", systemImage: "checkmark.circle") { selecting = true }.disabled(filtered.isEmpty)
-                    if let onOpenWeb { Button("Open in WebView", systemImage: "globe", action: onOpenWeb) }
+                    if let webURL = manga.webURL {
+                        ShareLink(item: webURL) { Label("Share Link", systemImage: "square.and.arrow.up") }
+                    }
+                    Button("Copy Title", systemImage: "doc.on.doc") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(manga.title, forType: .string)
+                    }
                     if hasDownloads {
                         Divider()
                         Button("Delete All Downloads…", systemImage: "trash", role: .destructive) {
                             confirmDeleteAll = true
                         }
-                    }
-                    Divider()
-                    Button("Copy Title", systemImage: "doc.on.doc") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(manga.title, forType: .string)
                     }
                 } label: { Image(systemName: "ellipsis.circle").frame(width: 26, height: 26).contentShape(Circle()) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More options")
@@ -241,6 +241,20 @@ struct ChapterList: View {
                                 .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                }
+                let notes = model.library.subscriptions?[manga.seriesKey]?.notes
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !notes.isEmpty {
+                    Button { onFollow?() } label: {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "note.text").font(.caption).foregroundStyle(.tint)
+                            Text(notes).font(.caption).foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .lineLimit(3)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }.buttonStyle(.plain).help("Edit notes")
                 }
                 if !genres.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {

@@ -118,6 +118,8 @@ final class LibraryModel {
     var downloadProgress = ""
     var showDownloads = false
     var showStorage = false
+    var showQuickSwitcher = false
+    var coverRevision = 0
     @ObservationIgnored private var pendingAutoDelete = Set<URL>()
     var shelf = Shelf.library
     var query = ""

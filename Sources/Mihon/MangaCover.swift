@@ -70,6 +70,15 @@ actor SeriesCovers {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(key).appendingPathExtension("jpg"))
     }
 
+    func setCustomCover(from file: URL, for manga: OnlineManga) -> Bool {
+        let key = manga.seriesKey
+        guard key.count == 64, key.allSatisfy(\.isHexDigit),
+              let cover = Page.image(file)?.render(limit: 520) else { return false }
+        remember(cover, key: key)
+        save(cover, to: directory.appendingPathComponent(key).appendingPathExtension("jpg"))
+        return true
+    }
+
     func clearCache() {
         images.removeAllObjects()
         try? FileManager.default.removeItem(at: directory)
@@ -161,7 +170,7 @@ struct MangaCover: View {
         let title = manga?.title ?? item.map { $0.series.isEmpty ? $0.title : $0.series } ?? ""
         let keep = !model.incognito && (item != nil || key.flatMap { model.library.subscriptions?[$0] } != nil)
         let client = model.extensions.api
-        let identity = "\(key ?? "")-\(item?.url.path ?? "")-\(item?.coverPage ?? -1)-\(manga?.id ?? -1)"
+        let identity = "\(key ?? "")-\(item?.url.path ?? "")-\(item?.coverPage ?? -1)-\(manga?.id ?? -1)-\(model.coverRevision)"
         CoverArtwork(title: title, image: image ?? cachedImage)
             .bookCover()
             .task(id: "\(identity)-\(keep)-\(client != nil)") {

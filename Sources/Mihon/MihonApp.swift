@@ -92,7 +92,17 @@ extension LibraryModel {
         case 119: go((document?.pages.count ?? 1) - 1)
         case 53:
             if immersive { immersive = false } else { close() }
-        default: return false
+        default:
+            guard !shift, let chars = event.charactersIgnoringModifiers?.lowercased() else { return false }
+            switch chars {
+            case "j": advance(1)
+            case "k": advance(-1)
+            case "[": chapter(-1)
+            case "]": chapter(1)
+            case "m": bookmark(page)
+            case "f": immersive.toggle()
+            default: return false
+            }
         }
         return true
     }
@@ -102,6 +112,7 @@ struct ReaderCommands: Commands {
     @Bindable var model: LibraryModel
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("Quick Switcher…") { model.showQuickSwitcher = true }.keyboardShortcut("k")
             Button("Extensions…") { model.close(); model.openExtensions() }.keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Add Manga…") { model.choose() }.keyboardShortcut("o")
             Button("Back to Library") {
@@ -221,6 +232,7 @@ struct RootView: View {
         } message: { Text(model.error ?? "") }
         .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
         .sheet(isPresented: $model.showStorage) { StorageSheet(model: model) }
+        .sheet(isPresented: $model.showQuickSwitcher) { QuickSwitcherSheet(model: model) }
         .sheet(isPresented: $model.showHelp) { ShortcutView() }
     }
 }
@@ -228,13 +240,13 @@ struct RootView: View {
 struct ShortcutView: View {
     @Environment(\.dismiss) var dismiss
     private let shortcuts = [
-        ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Reload chapter or check library for updates", "⌘ R"),
-        ("Turn in reading direction", "←  /  →"), ("Advance or go back", "↓  /  ↑  ·  Space  /  ⇧ Space"),
-        ("Next or previous chapter", "⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
-        ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "⌘ B"), ("Chapters and bookmarks", "⌘ I"),
+        ("Quick switcher", "⌘ K"), ("Downloads", "⌘ J"), ("Toggle incognito reading", "⇧ ⌘ I"), ("Add manga or folders", "⌘ O"), ("Extensions", "⇧ ⌘ E"), ("Back to library", "⌘ L"), ("Continue reading", "⇧ ⌘ R"), ("Reload chapter or check library for updates", "⌘ R"),
+        ("Turn in reading direction", "←  /  →"), ("Advance or go back", "↓ / ↑ · J / K · Space / ⇧ Space"),
+        ("Next or previous chapter", "]  /  [  ·  ⌘ ]  /  ⌘ ["), ("First or last page", "Home  /  End"),
+        ("Page overview", "⌘ T"), ("Go to page", "⌘ G"), ("Toggle bookmark", "M  /  ⌘ B"), ("Chapters and bookmarks", "⌘ I"),
         ("Two pages, single, long strip", "⌘ 1  /  2  /  3"), ("Vertical pages, strip with gaps", "⌘ 4  /  5"), ("Reverse reading direction", "⇧ ⌘ D"),
         ("Shift page pairing", "⇧ ⌘ P"), ("Zoom in, out, reset", "⌘ =  /  −  /  0"),
-        ("Hide controls", "⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
+        ("Hide controls", "F  /  ⇧ ⌘ H"), ("Full screen", "⌃ ⌘ F"), ("Keyboard shortcuts", "⌘ /"),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

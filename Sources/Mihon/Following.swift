@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FollowedSeries: Codable, Identifiable {
     var manga: OnlineManga
@@ -384,6 +385,15 @@ struct SeriesDetail: View {
             Toggle("Download new chapters automatically", isOn: Binding(get: { current.autoDownload }, set: {
                 model.library.subscriptions?[entry.id]?.autoDownload = $0
             }))
+            HStack {
+                Button("Custom Cover…") { chooseCover(for: current.manga) }
+                Button("Reset Cover") {
+                    Task {
+                        await model.seriesCovers.remove(current.manga)
+                        model.coverRevision &+= 1
+                    }
+                }
+            }
             Divider()
             HStack {
                 Button("Change Source…") {
@@ -402,5 +412,19 @@ struct SeriesDetail: View {
         }
         .padding(20)
         .frame(width: 440)
+    }
+
+    private func chooseCover(for manga: OnlineManga) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Use Cover"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            if await model.seriesCovers.setCustomCover(from: url, for: manga) {
+                model.coverRevision &+= 1
+            } else {
+                model.error = "Could not load that image as a cover."
+            }
+        }
     }
 }

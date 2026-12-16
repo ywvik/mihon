@@ -148,11 +148,6 @@ struct MoreView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Interface style", selection: $model.library.displayOptions.interfaceStyle) {
-                    ForEach(InterfaceStyle.allCases) { style in
-                        Label(style.rawValue, systemImage: style.symbol).tag(style)
-                    }
-                }
                 Toggle(isOn: $model.downloadedOnly) {
                     Label("Downloaded only", systemImage: "arrow.down.circle")
                     Text("Show local chapters in the library")

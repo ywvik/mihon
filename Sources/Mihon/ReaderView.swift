@@ -410,14 +410,12 @@ struct ReaderView: View {
                     ForEach(ReaderBackground.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Toggle("Incognito Reading", isOn: $model.incognito)
-                DisplayFilters(model: model)
                 if !model.readerLayout.layout.isStrip {
                     Picker("Scaling", selection: $model.readerLayout.scale) {
                         ForEach(Scale.allCases) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.inline)
                 }
                 Divider()
-                Button("Hide Controls") { model.immersive = true }
                 Button("Toggle Full Screen") { NSApp.keyWindow?.toggleFullScreen(nil) }
                 Button("Keyboard Shortcuts") { model.showHelp = true }
             } label: { Label("Reader Options", systemImage: "ellipsis.circle") }
@@ -428,10 +426,6 @@ struct ReaderView: View {
     private var footer: some View {
         let delta = model.readerLayout.reversed ? -1 : 1
         return HStack(spacing: 4) {
-            Menu {
-                ReadingModePicker(layout: $model.readerLayout)
-            } label: { Image(systemName: model.readerLayout.layout.icon) }
-                .menuStyle(.borderlessButton).fixedSize().help("Reading mode")
             if !verticalSlider {
                 footerIconButton("backward.end", help: "Change chapter") { model.chapter(-delta) }
             }
@@ -463,7 +457,7 @@ struct ReaderView: View {
                 }
             } label: {
                 Text(model.zoom.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
-            }.menuStyle(.borderlessButton).fixedSize().help("Zoom")
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Zoom")
             footerIconButton("gearshape", help: "Reader settings") { showSettings = true }
             footerIconButton("arrow.up.left.and.arrow.down.right", help: "Hide controls (⇧⌘H)") {
                 model.immersive = true

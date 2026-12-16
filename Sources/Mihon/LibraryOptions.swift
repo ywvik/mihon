@@ -14,6 +14,14 @@ enum InterfaceStyle: String, Codable, CaseIterable, Identifiable {
         case .studio: "rectangle.split.3x1"
         }
     }
+
+    var summary: String {
+        switch self {
+        case .floatingGlass: "Native sidebar with floating glass"
+        case .floatingDock: "Full-width with floating dock and 2-column manga page"
+        case .studio: "Icon rail, library list, and live chapter pane"
+        }
+    }
 }
 
 struct LibraryDisplayOptions: Codable, Equatable {

@@ -472,4 +472,45 @@ final class ChapterOptionsTests: XCTestCase {
         model.library.preferences.skipUpdateNotStarted = true
         XCTAssertTrue(model.shouldSkipGlobalUpdate(unreadEntry))
     }
+
+    @MainActor
+    func testCustomCoverQuickSwitcherAndStatisticsView() async throws {
+        _ = NSApplication.shared
+        let scratch = try ScratchFolder()
+        let model = LibraryModel(home: scratch.url)
+        let richManga = OnlineManga(
+            id: 42, title: "Chronicles", author: "Author", description: "Story",
+            sourceId: "src", url: "/chronicles", status: "ONGOING",
+            genre: ["Action", "Fantasy"], realUrl: "https://example.com/chronicles"
+        )
+        var followed = FollowedSeries(manga: richManga, source: "Sample", chapters: [chapter(2, number: 2), chapter(1, number: 1)])
+        followed.notes = "Pick up at arc 2"
+        model.library.follow(followed)
+
+        // Generate a tiny valid 4x4 PNG and set it as a custom cover.
+        let pngURL = scratch.url.appendingPathComponent("cover.png")
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try pngData.write(to: pngURL)
+
+        let applied = await model.seriesCovers.setCustomCover(from: pngURL, for: richManga)
+        XCTAssertTrue(applied)
+        XCTAssertNotNil(model.seriesCovers.cached(richManga.seriesKey))
+        let coverBytes = await model.seriesCovers.diskBytes()
+        XCTAssertGreaterThan(coverBytes, 0)
+        await model.seriesCovers.clearCache()
+        XCTAssertNil(model.seriesCovers.cached(richManga.seriesKey))
+
+        // Verify QuickSwitcherSheet and StatisticsView render cleanly in an NSWindow.
+        let switcherHost = NSHostingView(rootView: QuickSwitcherSheet(model: model))
+        switcherHost.frame = NSRect(x: 0, y: 0, width: 520, height: 380)
+        switcherHost.layoutSubtreeIfNeeded()
+
+        let statsHost = NSHostingView(rootView: StatisticsView(model: model))
+        statsHost.frame = NSRect(x: 0, y: 0, width: 460, height: 520)
+        statsHost.layoutSubtreeIfNeeded()
+    }
 }

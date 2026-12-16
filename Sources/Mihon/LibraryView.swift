@@ -393,19 +393,14 @@ struct LibraryView: View {
                             LibrarySettingsPopover(model: model, coverSize: $coverSize)
                         }
                         Menu {
+                            Button("Quick Switcher…", systemImage: "magnifyingglass") { model.showQuickSwitcher = true }
                             Button("Open Random Entry", systemImage: "shuffle") { openRandom(from: snapshot.visible) }
                                 .disabled(snapshot.visible.isEmpty)
                             Button(selectingLibrary ? "Done Selecting" : "Select Manga", systemImage: "checkmark.circle") {
                                 if selectingLibrary { exitLibrarySelection() } else { selectingLibrary = true }
                             }.disabled(snapshot.visible.isEmpty)
                             Divider()
-                            Menu("Interface Style") {
-                                Picker("Interface Style", selection: $model.library.displayOptions.interfaceStyle) {
-                                    ForEach(InterfaceStyle.allCases) { s in Label(s.rawValue, systemImage: s.symbol).tag(s) }
-                                }.pickerStyle(.inline)
-                            }
                             Button("Manage Categories…", systemImage: "tag") { model.showCategories = true }
-                            Toggle("Hide Completed", isOn: $model.library.preferences.hideRead)
                         } label: { Label("Library Options", systemImage: "ellipsis.circle") }
                             .menuIndicator(.hidden)
                     } else {
