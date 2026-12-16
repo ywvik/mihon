@@ -97,7 +97,7 @@ struct StatisticsView: View {
                                 Text(completion.formatted(.percent.precision(.fractionLength(0))))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
-                            ProgressView(value: completion)
+                            AccentProgressBar(value: completion)
                         }
                     }
                 }

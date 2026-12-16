@@ -140,10 +140,7 @@ struct LocalSeriesView<RowMenu: View>: View {
                 }.buttonStyle(.plain).foregroundStyle(.secondary).help(descending ? "Newest chapter first" : "First chapter first")
             }
             if readCount > 0 && !chapters.isEmpty {
-                ProgressView(value: Double(readCount), total: Double(chapters.count))
-                    .progressViewStyle(.linear)
-                    .controlSize(.mini)
-                    .tint(.accentColor)
+                AccentProgressBar(value: Double(readCount) / Double(chapters.count))
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 7)

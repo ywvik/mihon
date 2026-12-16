@@ -197,14 +197,15 @@ struct LibraryView: View {
 
     private func subtitle(for entries: [PreparedItem]) -> String {
         guard ![.extensions, .browse, .more].contains(model.shelf) else { return "" }
-        if let followed = activeFollowed {
+        let studio = model.library.displayOptions.interfaceStyle == .studio
+        if !studio, let followed = activeFollowed {
             return followed.chapters.count == 1 ? "1 chapter" : "\(followed.chapters.count) chapters"
         }
         if model.shelf == .updates {
             let count = model.pendingUpdates.count
             return count == 0 ? "" : (count == 1 ? "1 new chapter" : "\(count) new chapters")
         }
-        if model.selectedSeries != nil {
+        if !studio, model.selectedSeries != nil {
             let items = visibleItems
             let unread = items.filter { !$0.completed }.count
             let label = items.count == 1 ? "1 chapter" : "\(items.count) chapters"
@@ -221,8 +222,10 @@ struct LibraryView: View {
 
     private var windowTitle: String {
         if model.shelf == .extensions { return model.extensions.title?.title ?? model.extensions.source?.name ?? "Browse" }
-        if let followed = activeFollowed { return followed.manga.title }
-        if let folder = model.selectedSeries { return folder.lastPathComponent }
+        if model.library.displayOptions.interfaceStyle != .studio {
+            if let followed = activeFollowed { return followed.manga.title }
+            if let folder = model.selectedSeries { return folder.lastPathComponent }
+        }
         return model.shelf.title
     }
 
@@ -612,6 +615,12 @@ struct LibraryView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
         }
+        .mask(
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+            }
+        )
     }
 
     private func categoryPill(_ title: String, count: Int?, active: Bool, action: @escaping () -> Void) -> some View {
@@ -673,7 +682,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func libraryCard(_ item: PreparedItem, list: Bool, options: LibraryDisplayOptions, highlight: Bool = false) -> some View {
-        let isSelected = highlight || selectedLibraryIDs.contains(item.id)
+        let isSelected = selectedLibraryIDs.contains(item.id)
         switch item.kind {
         case .followed(let entry, _):
             let subtitle: String = if let cur = item.inProgress {
@@ -685,13 +694,13 @@ struct LibraryView: View {
                 : (item.unread > 0 ? "\(item.unread) unread · \(countLabel)" : "Completed · \(countLabel)")
             let badges: [CoverBadge] = [
                 options.showDownloadBadge && item.downloaded > 0 ? CoverBadge("\(item.downloaded)", tint: .teal) : nil,
-                options.showUnreadBadge ? (!entry.pending.isEmpty ? CoverBadge("\(entry.pending.count) new", tint: .accentColor)
+                options.showUnreadBadge ? (!entry.pending.isEmpty ? CoverBadge("\(entry.pending.count) new", tint: .indigo)
                     : (item.unread > 0 ? CoverBadge("\(item.unread)", tint: .accentColor) : nil)) : nil
             ].compactMap { $0 }
 
             MangaEntry(list: list, displayMode: effectiveGridMode, cover: MangaCover(model: model, manga: entry.manga),
                        title: entry.manga.title, subtitle: subtitle, caption: caption,
-                       progress: item.inProgress?.progress, badges: badges, selected: isSelected,
+                       progress: item.inProgress?.progress, badges: badges, selected: isSelected, highlighted: highlight,
                        open: {
                            if selectingLibrary { toggleSelection(item.id) }
                            else { model.selectedSeries = nil; model.selectedFollowedKey = entry.id }
@@ -748,7 +757,7 @@ struct LibraryView: View {
 
             MangaEntry(list: list, displayMode: effectiveGridMode, cover: MangaCover(model: model, item: chapters[0]),
                        title: item.title, subtitle: subtitle, caption: caption,
-                       progress: item.inProgress?.progress, badges: badges, selected: isSelected,
+                       progress: item.inProgress?.progress, badges: badges, selected: isSelected, highlighted: highlight,
                        open: {
                            if selectingLibrary { toggleSelection(item.id) }
                            else { model.selectedFollowedKey = nil; model.selectedSeries = folder }

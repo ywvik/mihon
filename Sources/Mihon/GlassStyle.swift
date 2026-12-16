@@ -98,12 +98,72 @@ struct FloatingResumeButton: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .liquidGlass(in: Capsule(), interactive: true, tint: .accentColor)
+                .background(Color.accentColor.gradient, in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+                .shadow(color: Color.accentColor.opacity(0.35), radius: 10, y: 4)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
+    }
+}
+
+struct AccentProgressBar: View {
+    let value: Double
+
+    var body: some View {
+        let clamped = min(max(0, value), 1)
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.primary.opacity(0.12))
+                Capsule()
+                    .fill(Color.accentColor.gradient)
+                    .frame(width: max(clamped > 0 ? 4 : 0, proxy.size.width * clamped))
+            }
+        }
+        .frame(height: 4)
+    }
+}
+
+struct FlowLayout: SwiftUI.Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: min(usedWidth, maxWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
     }
 }
 

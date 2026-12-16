@@ -33,7 +33,7 @@ struct LibraryNavigation: View {
             Section("Library") {
                 ForEach(libraryShelves, id: \.self, content: sidebarRow)
             }
-            if !model.categories.isEmpty {
+            if !model.categories.isEmpty && !model.library.displayOptions.showCategoryTabs {
                 Section("Categories") {
                     ForEach(model.categories, id: \.self) { sidebarRow(.category($0)) }
                 }

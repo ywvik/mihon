@@ -22,6 +22,7 @@ struct MangaEntry<Controls: View>: View {
     var progress: Double?
     var badges: [CoverBadge] = []
     var selected = false
+    var highlighted = false
     let open: () -> Void
     @ViewBuilder let controls: () -> Controls
     @State private var hovered = false
@@ -69,7 +70,7 @@ struct MangaEntry<Controls: View>: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Color.accentColor.opacity(0.16) : hovered ? Color.primary.opacity(0.05) : .clear)
+                .fill(selected || highlighted ? Color.accentColor.opacity(0.18) : hovered ? Color.primary.opacity(0.05) : .clear)
         )
         .overlay {
             if selected {

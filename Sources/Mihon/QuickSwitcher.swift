@@ -12,6 +12,8 @@ struct QuickSwitcherSheet: View {
         let title: String
         let subtitle: String
         let symbol: String
+        var manga: OnlineManga? = nil
+        var chapter: Chapter? = nil
         let perform: () -> Void
     }
 
@@ -28,7 +30,7 @@ struct QuickSwitcherSheet: View {
             let title = chapter.series.isEmpty ? chapter.title : chapter.series
             let subtitle = "Continue · \(chapter.title) · Page \(chapter.page + 1) of \(max(1, chapter.count))"
             if matches(title, chapter.title, "continue") {
-                list.append(ActionItem(id: "resume:\(chapter.id.absoluteString)", title: title, subtitle: subtitle, symbol: "play.fill") {
+                list.append(ActionItem(id: "resume:\(chapter.id.absoluteString)", title: title, subtitle: subtitle, symbol: "play.fill", chapter: chapter) {
                     model.open(chapter.id)
                 })
             }
@@ -39,7 +41,7 @@ struct QuickSwitcherSheet: View {
             if matches(entry.manga.title, entry.source, entry.manga.author ?? "", entry.notes) {
                 let count = entry.chapters.count
                 let subtitle = "\(entry.source) · \(count) " + (count == 1 ? "chapter" : "chapters")
-                list.append(ActionItem(id: "follow:\(entry.id)", title: entry.manga.title, subtitle: subtitle, symbol: "book.closed") {
+                list.append(ActionItem(id: "follow:\(entry.id)", title: entry.manga.title, subtitle: subtitle, symbol: "book.closed", manga: entry.manga) {
                     model.close()
                     model.shelf = .library
                     model.selectedSeries = nil
@@ -56,7 +58,7 @@ struct QuickSwitcherSheet: View {
             let name = chapters.first?.series ?? folder.lastPathComponent
             if matches(name, "local") {
                 list.append(ActionItem(id: "local:\(folder.absoluteString)", title: name,
-                                       subtitle: "Local · \(chapters.count) chapters", symbol: "folder") {
+                                       subtitle: "Local · \(chapters.count) chapters", symbol: "folder", chapter: chapters.first) {
                     model.close()
                     model.shelf = .library
                     model.selectedFollowedKey = nil
@@ -136,10 +138,16 @@ struct QuickSwitcherSheet: View {
                                     item.perform()
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Image(systemName: item.symbol)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(active ? .white : .secondary)
-                                            .frame(width: 24)
+                                        if let manga = item.manga {
+                                            MangaCover(model: model, manga: manga).frame(width: 24, height: 34)
+                                        } else if let chapter = item.chapter {
+                                            MangaCover(model: model, item: chapter).frame(width: 24, height: 34)
+                                        } else {
+                                            Image(systemName: item.symbol)
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(active ? .white : .secondary)
+                                                .frame(width: 24)
+                                        }
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
                                             Text(item.subtitle).font(.caption)

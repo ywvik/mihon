@@ -718,6 +718,8 @@ final class ReadingTests: XCTestCase {
             $0.opened = Date()
             $0.favorite = true
         }
+        // Categories appear in the sidebar when horizontal category tabs are turned off.
+        model.library.displayOptions.showCategoryTabs = false
 
         let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1000, height: 700),
                               styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)

@@ -190,6 +190,8 @@ struct ChapterList: View {
                 if let onBack {
                     Button(action: onBack) { Label(backLabel ?? "Back", systemImage: "chevron.left") }
                         .buttonStyle(.borderless).keyboardShortcut("[")
+                } else {
+                    Text(manga.title).font(.headline).lineLimit(1)
                 }
                 Spacer()
                 if model.extensions.busy { ProgressView().controlSize(.small) }
@@ -273,16 +275,15 @@ struct ChapterList: View {
                     }.buttonStyle(.plain).help("Edit notes")
                 }
                 if !genres.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(genres, id: \.self) { tag in
-                                Button { onTagSearch?(tag) } label: {
-                                    Text(tag).font(.caption).padding(.horizontal, 9).padding(.vertical, 3)
-                                        .background(.quaternary.opacity(0.6), in: Capsule())
-                                }.buttonStyle(.plain).disabled(onTagSearch == nil)
-                            }
+                    FlowLayout(spacing: 6) {
+                        ForEach(genres, id: \.self) { tag in
+                            Button { onTagSearch?(tag) } label: {
+                                Text(tag).font(.caption).padding(.horizontal, 9).padding(.vertical, 3)
+                                    .background(.quaternary.opacity(0.6), in: Capsule())
+                            }.buttonStyle(.plain).disabled(onTagSearch == nil)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
@@ -356,10 +357,7 @@ struct ChapterList: View {
                 }
             }
             if readCount > 0 && !chapters.isEmpty {
-                ProgressView(value: Double(readCount), total: Double(chapters.count))
-                    .progressViewStyle(.linear)
-                    .controlSize(.mini)
-                    .tint(.accentColor)
+                AccentProgressBar(value: Double(readCount) / Double(chapters.count))
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 7)
