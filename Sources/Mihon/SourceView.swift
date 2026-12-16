@@ -25,7 +25,7 @@ struct SourceView: View {
                         if let entry = model.library.subscriptions?[title.seriesKey] {
                             model.seriesDetail = entry
                         } else {
-                            model.library.follow(FollowedSeries(manga: title, source: source.name, chapters: center.chapters))
+                            model.followSeries(title, source: source.name, chapters: center.chapters)
                         }
                     },
                     onTracking: { tracking = true },
@@ -112,9 +112,13 @@ struct SourceView: View {
             ScrollView {
                 MangaGrid {
                     ForEach(visible) { manga in
+                        let inLibrary = model.library.subscriptions?[manga.seriesKey] != nil
+                        let badges = inLibrary ? [CoverBadge("In library", tint: .accentColor)] : []
                         MangaEntry(list: false, cover: MangaCover(model: model, manga: manga),
                                    title: manga.title, subtitle: manga.author ?? "", caption: "",
+                                   badges: badges,
                                    open: { center.select(manga, in: model) }) {}
+                            .opacity(inLibrary ? 0.72 : 1)
                     }
                 }.padding(.vertical, 8)
                 if visible.isEmpty && !center.results.isEmpty {

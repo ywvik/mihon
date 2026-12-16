@@ -5,6 +5,7 @@ struct ExtensionsView: View {
     @Bindable var model: LibraryModel
     @Bindable var center: ExtensionCenter
     @State private var searching = false
+    @State private var initialSearchQuery = ""
     @State private var filter = ""
     @State private var language = ""
     @State private var installedOnly = false
@@ -53,7 +54,12 @@ struct ExtensionsView: View {
                     .padding(.bottom, 12)
             }
         }
-        .onAppear { if center.runtime.installed && center.api == nil { center.start() } }
+        .onAppear {
+            if center.runtime.installed && center.api == nil { center.start() }
+            consumePendingGlobalSearch()
+        }
+        .onChange(of: center.api != nil) { consumePendingGlobalSearch() }
+        .onChange(of: model.pendingGlobalSearch) { consumePendingGlobalSearch() }
         .onChange(of: contentFilter) {
             center.status = nil
             if let source = center.source, !contentFilter.allows(source.contentWarning, installed: true) {
@@ -109,7 +115,9 @@ struct ExtensionsView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .sheet(isPresented: $searching) { SourceSearch(model: model, api: api, sources: visibleSources) }
+        .sheet(isPresented: $searching, onDismiss: { initialSearchQuery = "" }) {
+            SourceSearch(model: model, api: api, sources: visibleSources, initialQuery: initialSearchQuery)
+        }
         .sheet(item: $migrating) { entry in
             SourceSearch(model: model, api: api, sources: visibleSources, replacing: entry)
         }
@@ -202,6 +210,20 @@ struct ExtensionsView: View {
                 Button("Done") { showFilters = false }.keyboardShortcut(.defaultAction)
             }
         }.padding(18).frame(width: 302)
+    }
+
+    private func consumePendingGlobalSearch() {
+        guard center.api != nil, let pending = model.pendingGlobalSearch, !pending.isEmpty else { return }
+        model.pendingGlobalSearch = nil
+        center.section = .sources
+        center.backToSources()
+        initialSearchQuery = pending
+        searching = true
+    }
+
+    private func openSource(_ source: MangaSource, latest: Bool = false) {
+        model.library.lastUsedSource = source.id
+        center.browse(source, latest: latest)
     }
 
     private func clearFilters() {
@@ -329,11 +351,11 @@ struct ExtensionsView: View {
                 .help("Open website").accessibilityLabel("Open website")
         }
         if available.count == 1, let only = available.first {
-            Button("Open") { center.browse(only) }
+            Button("Open") { openSource(only) }
         } else if !available.isEmpty {
             Menu("Open") {
                 ForEach(available) { option in
-                    Button("\(option.name) · \(option.lang.uppercased())") { center.browse(option) }
+                    Button("\(option.name) · \(option.lang.uppercased())") { openSource(option) }
                 }
             }.fixedSize()
         } else {
@@ -343,12 +365,18 @@ struct ExtensionsView: View {
 
     private func sources(_ api: ExtensionAPI) -> some View {
         let pins = model.library.pinnedSources ?? []
+        let lastUsed = model.library.lastUsedSource.flatMap { id in visibleSources.first { $0.id == id } }
         let groups = Dictionary(grouping: visibleSources) { pins.contains($0.id) ? "Pinned" : languageName($0.lang) }
         let names = (groups["Pinned"] == nil ? [] : ["Pinned"]) + groups.keys.filter { $0 != "Pinned" }.sorted()
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                if let lastUsed, language.isEmpty && filter.isEmpty {
+                    Text("Last used").font(.callout.bold()).foregroundStyle(.secondary)
+                    sourceRow(lastUsed, api: api, pins: pins)
+                }
                 if language.isEmpty && filter.isEmpty {
                     Text("Other").font(.callout.bold()).foregroundStyle(.secondary)
+                        .padding(.top, lastUsed == nil ? 0 : 6)
                     Button { model.choose() } label: {
                         Label("Local source", systemImage: "folder").padding(.vertical, 4).contentShape(Rectangle())
                     }
@@ -366,34 +394,41 @@ struct ExtensionsView: View {
                 ForEach(names, id: \.self) { name in
                     Text(name).font(.callout.bold()).foregroundStyle(.secondary).padding(.top, 10)
                     ForEach(groups[name] ?? []) { source in
-                        HStack(spacing: 16) {
-                            Button { center.browse(source) } label: {
-                                HStack(spacing: 12) {
-                                    ExtensionIcon(package: source.package.pkgName, api: api)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(source.name).font(.headline)
-                                        Text(languageName(source.lang)).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }.contentShape(Rectangle())
-                            }
-                            if source.supportsLatest {
-                                Button("Latest") { center.browse(source, latest: true) }.foregroundStyle(.tint)
-                            }
-                            Button {
-                                var updated = pins
-                                if !updated.insert(source.id).inserted { updated.remove(source.id) }
-                                model.library.pinnedSources = updated
-                            } label: {
-                                Image(systemName: pins.contains(source.id) ? "pin.fill" : "pin")
-                                    .frame(width: 28, height: 28).contentShape(Circle())
-                            }
-                            .help("Pin source")
-                        }.padding(.vertical, 8)
+                        sourceRow(source, api: api, pins: pins)
                     }
                 }
-            }.buttonStyle(.plain).padding(18)
+            }
+            .buttonStyle(.plain)
+            .padding(18)
+            .padding(.bottom, model.library.displayOptions.interfaceStyle == .floatingDock ? 60 : 0)
         }
+    }
+
+    private func sourceRow(_ source: MangaSource, api: ExtensionAPI, pins: Set<String>) -> some View {
+        HStack(spacing: 16) {
+            Button { openSource(source) } label: {
+                HStack(spacing: 12) {
+                    ExtensionIcon(package: source.package.pkgName, api: api)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(source.name).font(.headline)
+                        Text(languageName(source.lang)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }.contentShape(Rectangle())
+            }
+            if source.supportsLatest {
+                Button("Latest") { openSource(source, latest: true) }.foregroundStyle(.tint)
+            }
+            Button {
+                var updated = pins
+                if !updated.insert(source.id).inserted { updated.remove(source.id) }
+                model.library.pinnedSources = updated
+            } label: {
+                Image(systemName: pins.contains(source.id) ? "pin.fill" : "pin")
+                    .frame(width: 28, height: 28).contentShape(Circle())
+            }
+            .help("Pin source")
+        }.padding(.vertical, 8)
     }
 
     private var noMatches: some View {

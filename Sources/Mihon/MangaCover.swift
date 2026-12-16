@@ -70,6 +70,18 @@ actor SeriesCovers {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(key).appendingPathExtension("jpg"))
     }
 
+    func clearCache() {
+        images.removeAllObjects()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func diskBytes() -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
     private func remember(_ image: CGImage, key: String) {
         images.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
     }
@@ -132,7 +144,7 @@ struct MangaCover: View {
         self.manga = manga
         let seriesKey = manga.seriesKey
         key = seriesKey
-        item = model.library.chapters.first { $0.sourceSeriesKey == seriesKey }
+        item = model.firstChapter(forSeriesKey: seriesKey)
     }
 
     private var cachedImage: CGImage? {
@@ -192,28 +204,40 @@ struct MangaGrid<Content: View>: View {
 
 private actor Covers {
     static let shared = Covers()
-    nonisolated(unsafe) private let cache = NSCache<NSString, CGImage>()
+
+    private final class Entry: @unchecked Sendable {
+        let image: CGImage
+        let modified: TimeInterval
+        init(image: CGImage, modified: TimeInterval) {
+            self.image = image
+            self.modified = modified
+        }
+    }
+
+    nonisolated(unsafe) private let cache = NSCache<NSString, Entry>()
     init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
     nonisolated private func cacheKey(_ url: URL, index: Int) -> NSString {
-        let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return "\(url.absoluteString):\(index):\(date?.timeIntervalSince1970 ?? 0)" as NSString
+        "\(url.absoluteString):\(index)" as NSString
     }
 
     nonisolated func cached(_ url: URL, index: Int) -> CGImage? {
-        cache.object(forKey: cacheKey(url, index: index))
+        cache.object(forKey: cacheKey(url, index: index))?.image
     }
+
+    func clear() { cache.removeAllObjects() }
 
     func thumbnail(_ url: URL, index: Int) -> CGImage? {
         let key = cacheKey(url, index: index)
-        if let cached = cache.object(forKey: key) { return cached }
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0
+        if let cached = cache.object(forKey: key), cached.modified == modified { return cached.image }
         guard !Task.isCancelled, let book = try? Documents.load(url, coverOnly: index == 0) else { return nil }
         let page = book.pages.indices.contains(index) ? book.pages[index] : book.pages.first
         guard let page else { return nil }
         let pixels = min(4096, max(520, 364 * page.size.height / page.size.width))
         guard let bitmap = page.render(limit: Int(pixels)) else { return nil }
         let cover = bitmap.coverPanel()
-        cache.setObject(cover, forKey: key, cost: cover.bytesPerRow * cover.height)
+        cache.setObject(Entry(image: cover, modified: modified), forKey: key, cost: cover.bytesPerRow * cover.height)
         return cover
     }
 }

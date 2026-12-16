@@ -8,8 +8,7 @@ actor PageCache {
     init() { images.totalCostLimit = 220 * 1024 * 1024 }
 
     nonisolated private func key(for page: Page, limit: Int, part: PagePart = .whole, crop: Bool = false) -> NSString {
-        let modified = try? page.file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return "\(page.file.path):\(modified?.timeIntervalSince1970 ?? 0):\(page.pdfIndex ?? 0):\(limit):\(part):\(crop)" as NSString
+        "\(page.file.path):\(page.modified):\(page.pdfIndex ?? 0):\(limit):\(part):\(crop)" as NSString
     }
 
     nonisolated func preview(for page: Page) -> CGImage? {

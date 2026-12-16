@@ -55,7 +55,10 @@ struct HistoryView<Entry: View>: View {
                         }
                     }
                 }
-            }.padding(18)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 18)
+            .padding(.bottom, model.library.displayOptions.interfaceStyle == .floatingDock ? 72 : 18)
         }
         .overlay { if days.isEmpty { ContentUnavailableView.search(text: model.query) } }
         .searchable(text: $model.query, prompt: "Search history")

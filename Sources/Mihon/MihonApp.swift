@@ -222,6 +222,7 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(model.error ?? "") }
         .sheet(isPresented: $model.showDownloads) { DownloadList(model: model) }
+        .sheet(isPresented: $model.showStorage) { StorageSheet(model: model) }
         .sheet(isPresented: $model.showHelp) { ShortcutView() }
     }
 }
@@ -268,12 +269,35 @@ struct SettingsView: View {
                     Picker("Interface style", selection: $model.library.displayOptions.interfaceStyle) {
                         ForEach(InterfaceStyle.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    if !model.categories.isEmpty {
+                        Picker("Default category", selection: Binding(
+                            get: { model.library.preferences.defaultCategory ?? "" },
+                            set: { model.library.preferences.defaultCategory = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("None").tag("")
+                            ForEach(model.categories, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
                     Picker("Check library while Mihon is open", selection: $model.library.preferences.checkHours) {
                         Text("Manually").tag(0)
                         Text("Hourly").tag(1)
                         Text("Every 6 hours").tag(6)
                         Text("Daily").tag(24)
                     }
+                    Toggle("Smart update: skip entries with unread chapters", isOn: Binding(
+                        get: { model.library.preferences.skipUpdateWithUnread == true },
+                        set: { model.library.preferences.skipUpdateWithUnread = $0 }
+                    ))
+                    Toggle("Smart update: skip entries not started", isOn: Binding(
+                        get: { model.library.preferences.skipUpdateNotStarted == true },
+                        set: { model.library.preferences.skipUpdateNotStarted = $0 }
+                    ))
+                    Toggle("Smart update: skip completed series", isOn: Binding(
+                        get: { model.library.preferences.skipUpdateCompleted == true },
+                        set: { model.library.preferences.skipUpdateCompleted = $0 }
+                    ))
+                }
+                Section("Downloads & Storage") {
                     Picker("Download upcoming chapters", selection: $model.library.preferences.downloadAhead) {
                         Text("Off").tag(Int?.some(0))
                         Text("Near end of chapter").tag(Int?.none)
@@ -281,6 +305,17 @@ struct SettingsView: View {
                         Text("2 chapters ahead").tag(Int?.some(2))
                         Text("5 chapters ahead").tag(Int?.some(5))
                     }
+                    Toggle("Delete downloaded chapter after reading", isOn: Binding(
+                        get: { model.library.preferences.removeAfterRead == true },
+                        set: { model.library.preferences.removeAfterRead = $0 }
+                    ))
+                    Toggle("Delete downloaded chapter when marked as read", isOn: Binding(
+                        get: { model.library.preferences.removeAfterMarkedRead == true },
+                        set: { model.library.preferences.removeAfterMarkedRead = $0 }
+                    ))
+                    Button("Manage Storage & Cache…") { model.showStorage = true }
+                }
+                Section("Privacy & Backups") {
                     Toggle("Lock Mihon at launch and when the display sleeps", isOn: Binding(
                         get: { model.privacy.enabled }, set: { model.privacy.setEnabled($0) }
                     ))
@@ -313,7 +348,7 @@ struct SettingsView: View {
                 .tabItem { Label("Reader", systemImage: "book") }
             ExtensionSettings(model: model)
                 .tabItem { Label("Extensions", systemImage: "puzzlepiece.extension") }
-        }.frame(width: 510, height: 350)
+        }.frame(width: 520, height: 420)
     }
 }
 

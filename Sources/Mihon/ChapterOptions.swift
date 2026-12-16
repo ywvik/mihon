@@ -60,7 +60,8 @@ struct ChapterOptions: Codable, Equatable {
 
     func filtered(_ chapters: [OnlineChapter], query: String, manga: OnlineManga,
                   local: [URL: Chapter], completed: Set<URL>, stars: Set<URL>,
-                  keeping link: String? = nil, skipRead: Bool = false) -> [OnlineChapter] {
+                  keeping link: String? = nil, skipRead: Bool = false,
+                  onDisk: Set<URL>? = nil) -> [OnlineChapter] {
         chapters.filter { item in
             if item.url == link { return true }
             if !group.isEmpty && item.scanlator != group { return false }
@@ -74,7 +75,7 @@ struct ChapterOptions: Codable, Equatable {
                 return false
             }
             if downloaded == .all { return true }
-            let available = saved.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
+            let available = saved.map { onDisk?.contains($0.id) ?? FileManager.default.fileExists(atPath: $0.url.path) } ?? false
             return downloaded.matches(available)
         }
     }

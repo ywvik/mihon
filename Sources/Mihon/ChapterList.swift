@@ -23,26 +23,32 @@ struct ChapterList: View {
     @State private var pendingDownloads = [OnlineChapter]()
     @State private var nothingToDownload = false
     @State private var confirmBatch = false
+    @State private var confirmDeleteAll = false
 
     private var isFollowed: Bool { model.library.subscriptions?[manga.seriesKey] != nil }
     private var splitLayout: Bool { model.library.displayOptions.interfaceStyle == .floatingDock }
 
     var body: some View {
-        let local = model.library.chaptersByOrigin
-        let onDisk = Set(local.values.filter { FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
+        let local = model.chaptersByOrigin
+        let onDisk = model.existingChapterFiles
         let queued = Set((model.library.queue ?? []).map(\.id))
         let groups = Set(chapters.compactMap(\.scanlator)).filter { !$0.isEmpty }.sorted()
         let stars = model.library.starredChapters ?? []
         let completed = model.library.onlineRead ?? []
         let options = model.library.options(for: manga.seriesKey)
         let filtered = options.filtered(chapters, query: query, manga: manga,
-                                        local: local, completed: completed, stars: stars)
+                                        local: local, completed: completed, stars: stars, onDisk: onDisk)
         let ordered = options.ordered(filtered)
         let batch = selection.isEmpty ? filtered : filtered.filter { selection.contains($0.id) }
+        let downloadedOrigins = Set(chapters.compactMap { chapter -> URL? in
+            let origin = manga.origin(for: chapter)
+            guard let saved = local[origin], onDisk.contains(saved.id), model.isManagedDownload(saved) else { return nil }
+            return origin
+        })
         let resume = nextReadable(local: local, onDisk: onDisk, completed: completed, queued: queued)
 
         VStack(spacing: 0) {
-            topBar(options: options, groups: groups, filtered: filtered, batch: batch)
+            topBar(options: options, groups: groups, filtered: filtered, batch: batch, hasDownloads: !downloadedOrigins.isEmpty)
             Divider()
             Group {
                 if splitLayout {
@@ -72,7 +78,7 @@ struct ChapterList: View {
             }
             .overlay(alignment: .bottom) {
                 if selecting && !selection.isEmpty {
-                    selectionBar(batch: batch, stars: stars)
+                    selectionBar(batch: batch, stars: stars, downloadedOrigins: downloadedOrigins)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -92,6 +98,12 @@ struct ChapterList: View {
                             isPresented: $confirmBatch, titleVisibility: .visible) {
             Button("Download") { model.enqueue(manga, chapters: pendingDownloads); exitSelection() }
         } message: { Text("Chapters will download in reading order.") }
+        .confirmationDialog("Delete all downloaded chapters?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Delete Downloads", role: .destructive) {
+                let removed = model.deleteDownloads(for: downloadedOrigins)
+                if removed > 0 { model.status = "Deleted \(removed) downloaded " + (removed == 1 ? "chapter" : "chapters") }
+            }
+        } message: { Text("Reading progress and bookmarks stay saved.") }
         .alert("Nothing to Download", isPresented: $nothingToDownload) {
             Button("OK") {}
         } message: { Text("No matching chapters need downloading. Check your filters and selection.") }
@@ -135,7 +147,10 @@ struct ChapterList: View {
                                 mark(Array(chapters.dropFirst(pos + 1)), read: true)
                             }
                         },
-                        download: { model.enqueue(manga, chapters: [chapter]) }
+                        download: { model.enqueue(manga, chapters: [chapter]) },
+                        deleteDownload: (savedExists && saved.map(model.isManagedDownload) == true) ? {
+                            _ = model.deleteDownloads(for: [origin])
+                        } : nil
                     )
                     Divider().padding(.leading, 16)
                 }
@@ -144,7 +159,8 @@ struct ChapterList: View {
         }
     }
 
-    private func topBar(options: ChapterOptions, groups: [String], filtered: [OnlineChapter], batch: [OnlineChapter]) -> some View {
+    private func topBar(options: ChapterOptions, groups: [String], filtered: [OnlineChapter],
+                        batch: [OnlineChapter], hasDownloads: Bool) -> some View {
         HStack(spacing: 10) {
             if selecting {
                 Button { exitSelection() } label: { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Circle()) }
@@ -175,6 +191,12 @@ struct ChapterList: View {
                     if let onRefresh { Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh).disabled(model.extensions.busy) }
                     Button("Select Chapters", systemImage: "checkmark.circle") { selecting = true }.disabled(filtered.isEmpty)
                     if let onOpenWeb { Button("Open in WebView", systemImage: "globe", action: onOpenWeb) }
+                    if hasDownloads {
+                        Divider()
+                        Button("Delete All Downloads…", systemImage: "trash", role: .destructive) {
+                            confirmDeleteAll = true
+                        }
+                    }
                     Divider()
                     Button("Copy Title", systemImage: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
@@ -317,16 +339,27 @@ struct ChapterList: View {
         }.frame(maxWidth: .infinity)
     }
 
-    private func selectionBar(batch: [OnlineChapter], stars: Set<URL>) -> some View {
-        HStack(spacing: 6) {
-            selectionIcon("Bookmark", "bookmark.fill") { model.library.starredChapters = stars.union(batch.map(manga.origin)); exitSelection() }
-            selectionIcon("Remove Bookmarks", "bookmark.slash") { model.library.starredChapters = stars.subtracting(batch.map(manga.origin)); exitSelection() }
+    private func selectionBar(batch: [OnlineChapter], stars: Set<URL>, downloadedOrigins: Set<URL>) -> some View {
+        let selectedOrigins = Set(batch.map(manga.origin))
+        let deletable = selectedOrigins.intersection(downloadedOrigins)
+        return HStack(spacing: 6) {
+            selectionIcon("Bookmark", "bookmark.fill") { model.library.starredChapters = stars.union(selectedOrigins); exitSelection() }
+            selectionIcon("Remove Bookmarks", "bookmark.slash") { model.library.starredChapters = stars.subtracting(selectedOrigins); exitSelection() }
             Divider().frame(height: 16)
             selectionIcon("Mark Read", "checkmark") { mark(batch, read: true) }
             selectionIcon("Mark Unread", "eye.slash") { mark(batch, read: false) }
-            if manga.id >= 0 {
+            if manga.id >= 0 || !deletable.isEmpty {
                 Divider().frame(height: 16)
+            }
+            if manga.id >= 0 {
                 selectionIcon("Download", "arrow.down.circle") { request(.all, from: batch) }
+            }
+            if !deletable.isEmpty {
+                selectionIcon("Delete Downloads", "trash") {
+                    let removed = model.deleteDownloads(for: deletable)
+                    if removed > 0 { model.status = "Deleted \(removed) downloaded " + (removed == 1 ? "chapter" : "chapters") }
+                    exitSelection()
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
@@ -418,7 +451,7 @@ struct ChapterList: View {
     }
 
     private func mark(_ items: [OnlineChapter], read: Bool) {
-        model.library.mark(Set(items.map(manga.origin)), read: read)
+        model.markChapters(Set(items.map(manga.origin)), read: read)
         exitSelection()
     }
 }
@@ -443,6 +476,7 @@ private struct ChapterRowView: View {
     let toggleRead: () -> Void
     let markPreviousRead: () -> Void
     let download: () -> Void
+    let deleteDownload: (() -> Void)?
     @State private var hovered = false
 
     private var subtitle: String {
@@ -494,6 +528,7 @@ private struct ChapterRowView: View {
             Button(savedOnDisk ? (saved?.opened == nil ? "Read Offline" : "Resume") : "Read", action: open)
             if savedOnDisk && saved?.missingPages != nil && !streaming { Button("Retry Download", action: download) }
             else if !savedOnDisk && !queued && manga.id >= 0 { Button("Download", action: download) }
+            if let deleteDownload { Button("Delete Download", role: .destructive, action: deleteDownload) }
             Divider()
             Button(starred ? "Remove Bookmark" : "Bookmark", action: toggleBookmark)
             Button(read ? "Mark as Unread" : "Mark as Read", action: toggleRead)

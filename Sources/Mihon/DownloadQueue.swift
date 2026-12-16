@@ -30,13 +30,76 @@ extension LibraryModel {
 
     private var existingDownloads: Set<URL> {
         var existing = Set((library.queue ?? []).map(\.id))
+        let onDisk = existingChapterFiles
         for item in library.chapters where item.missingPages == nil {
-            if let origin = item.origin, FileManager.default.fileExists(atPath: item.url.path) {
+            if let origin = item.origin, onDisk.contains(item.id) {
                 existing.insert(origin)
             }
         }
         if let origin = stream?.chapter.origin { existing.insert(origin) }
         return existing
+    }
+
+    func isManagedDownload(_ chapter: Chapter) -> Bool {
+        guard chapter.origin?.scheme == "mihon-source" else { return false }
+        let root = extensions.downloads.standardizedFileURL.path
+        let path = chapter.url.standardizedFileURL.path
+        return path.hasPrefix(root + "/")
+    }
+
+    @discardableResult
+    func deleteDownloads(for origins: Set<URL>) -> Int {
+        guard !origins.isEmpty else { return 0 }
+        let files = FileManager.default
+        var deleted = 0
+        var removeIDs = Set<URL>()
+        for index in library.chapters.indices {
+            let item = library.chapters[index]
+            guard let origin = item.origin, origins.contains(origin),
+                  item.id != active, item.id != stream?.chapter.id,
+                  isManagedDownload(item) else { continue }
+            if files.fileExists(atPath: item.url.path) {
+                try? files.removeItem(at: item.url)
+                deleted += 1
+            }
+            if item.completed {
+                var readSet = library.onlineRead ?? []
+                readSet.insert(origin)
+                library.onlineRead = readSet
+            }
+            library.chapters[index].missingPages = nil
+            if item.opened == nil && item.bookmarks.isEmpty {
+                removeIDs.insert(item.id)
+            }
+        }
+        if !removeIDs.isEmpty {
+            library.chapters.removeAll { removeIDs.contains($0.id) }
+        }
+        invalidateFileCache()
+        return deleted
+    }
+
+    @discardableResult
+    func deleteReadDownloads() -> Int {
+        let readOrigins = Set(library.chapters.compactMap { item -> URL? in
+            guard item.completed, let origin = item.origin, isManagedDownload(item) else { return nil }
+            return origin
+        })
+        return deleteDownloads(for: readOrigins)
+    }
+
+    nonisolated static func directoryBytes(_ url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in enumerator {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
     }
 
     func downloadCandidates(_ manga: OnlineManga, chapters: [OnlineChapter],

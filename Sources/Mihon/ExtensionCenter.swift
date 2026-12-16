@@ -306,6 +306,7 @@ final class ExtensionCenter {
             stream.finish(in: model)
             if open { model.stream = nil }
             else { model.queuedStream = nil }
+            model.invalidateFileCache()
         }
         let request = model.chapterRequest(for: saved)
         let prevPreload = saved.origin != nil && model.prevAdjacent?.targetKey == saved.origin

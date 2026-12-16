@@ -74,6 +74,7 @@ struct SourceSearch: View {
     let api: ExtensionAPI
     let sources: [MangaSource]
     var replacing: FollowedSeries?
+    var initialQuery = ""
     @State private var query = ""
     @State private var submitted = ""
     @State private var matches = [SourceMatches]()
@@ -127,6 +128,13 @@ struct SourceSearch: View {
                                     MangaCover(model: model, manga: manga).frame(width: 36, height: 50)
                                     Text(manga.title).lineLimit(2)
                                     Spacer()
+                                    if replacing == nil && model.library.subscriptions?[manga.seriesKey] != nil {
+                                        Text("In library")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 7).padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.18), in: Capsule())
+                                            .foregroundStyle(.tint)
+                                    }
                                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
@@ -137,7 +145,14 @@ struct SourceSearch: View {
         }
         .disabled(migrating).overlay { if migrating { ProgressView() } }
         .frame(width: 560, height: 430).padding(20)
-        .onAppear { query = replacing?.manga.title ?? "" }
+        .onAppear {
+            if let replacing {
+                query = replacing.manga.title
+            } else if !initialQuery.isEmpty {
+                query = initialQuery
+                submit()
+            }
+        }
         .onChange(of: pinnedOnly) { submitted = "" }
         .task(id: submitted) {
             matches = []

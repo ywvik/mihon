@@ -77,11 +77,10 @@ struct LibraryView: View {
         let stars = model.library.starredChapters ?? []
 
         var localByFollow = [String: [Chapter]]()
-        var onDisk = Set<URL>()
+        let onDisk = model.existingChapterFiles
         for ch in model.library.chapters {
             if let key = ch.sourceSeriesKey, followedKeys.contains(key) {
                 localByFollow[key, default: []].append(ch)
-                if FileManager.default.fileExists(atPath: ch.url.path) { onDisk.insert(ch.id) }
             }
         }
 
@@ -564,7 +563,13 @@ struct LibraryView: View {
         if !model.query.isEmpty {
             ContentUnavailableView {
                 Label("No matching manga", systemImage: "magnifyingglass")
-            } actions: { Button("Clear Search") { model.query = "" } }
+            } actions: {
+                Button("Search Globally for “\(model.query)”") {
+                    model.pendingGlobalSearch = model.query
+                    model.shelf = .extensions
+                }.buttonStyle(.borderedProminent)
+                Button("Clear Search") { model.query = "" }
+            }
         } else if model.shelf == .library && options.hasFilters {
             ContentUnavailableView {
                 Label("No manga match these filters", systemImage: "line.3.horizontal.decrease.circle")
@@ -811,7 +816,7 @@ struct LibraryView: View {
                     ForEach(item.bookmarks.sorted(), id: \.self) { idx in Button("Page \(idx + 1)") { model.open(item.id, at: idx) } }
                 }.fixedSize()
             }
-            if model.shelf == .current {
+            if model.shelf == .current || model.shelf == .history {
                 CardActionButton(list: list, symbol: "play.fill", label: "Resume", tint: .accentColor, borderedInList: true,
                                  help: "Read \(item.title)") { model.open(item.id) }
             }
@@ -926,7 +931,7 @@ struct LibraryView: View {
     private func markLibraryItems(_ items: [PreparedItem], read: Bool) {
         for item in items {
             switch item.kind {
-            case .followed(let entry, _): model.library.mark(Set(entry.chapters.map(entry.manga.origin)), read: read)
+            case .followed(let entry, _): model.markChapters(Set(entry.chapters.map(entry.manga.origin)), read: read)
             case .series(_, let chapters):
                 for ch in chapters { model.edit(ch.id) { $0.completed = read; if !read { $0.page = 0; $0.opened = nil } } }
             case .single(let ch):

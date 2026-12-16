@@ -393,4 +393,83 @@ final class ChapterOptionsTests: XCTestCase {
         let legacyDecoded = try JSONDecoder().decode(LibraryDisplayOptions.self, from: legacyJSON)
         XCTAssertEqual(legacyDecoded.interfaceStyle, .floatingGlass)
     }
+
+    @MainActor
+    func testDownloadDeletionAutoDeleteSmartUpdatesDefaultCategoryAndDuplicateMark() async throws {
+        let scratch = try ScratchFolder()
+        let model = LibraryModel(home: scratch.url)
+        model.library.addCategory("Ongoing")
+        model.library.preferences.defaultCategory = "Ongoing"
+
+        let ch1A = chapter(1, number: 1)
+        let ch1B = chapter(2, number: 1)
+        let ch2 = chapter(3, number: 2)
+        model.followSeries(manga, source: "Sample", chapters: [ch2, ch1B, ch1A])
+        XCTAssertEqual(model.library.subscriptions?[manga.seriesKey]?.categories, ["Ongoing"])
+
+        // Create managed download folders for ch1A and ch2, plus a non-managed local folder.
+        let dl1 = manga.folder(in: model.extensions.downloads, chapter: ch1A)
+        let dl2 = manga.folder(in: model.extensions.downloads, chapter: ch2)
+        let userLocal = scratch.url.appendingPathComponent("UserComic", isDirectory: true)
+        for dir in [dl1, dl2, userLocal] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let img = dir.appendingPathComponent("000001.png")
+            try Data(repeating: 0xAA, count: 64).write(to: img)
+        }
+        var saved1 = Chapter(url: dl1, series: manga.title)
+        saved1.origin = manga.origin(for: ch1A)
+        saved1.onlineSeries = manga.seriesKey
+        saved1.chapterLink = ch1A.url
+        saved1.opened = Date()
+        saved1.completed = true
+
+        var saved2 = Chapter(url: dl2, series: manga.title)
+        saved2.origin = manga.origin(for: ch2)
+        saved2.onlineSeries = manga.seriesKey
+        saved2.chapterLink = ch2.url
+
+        var localChapter = Chapter(url: userLocal, series: "Local")
+        localChapter.origin = URL(string: "mihon-source://sample/local")
+
+        model.library.add([saved1, saved2, localChapter])
+        XCTAssertGreaterThan(LibraryModel.directoryBytes(model.extensions.downloads), 0)
+        XCTAssertTrue(model.existingChapterFiles.contains(saved1.id))
+        XCTAssertTrue(model.isManagedDownload(saved1))
+        XCTAssertFalse(model.isManagedDownload(localChapter))
+
+        // Delete read downloads removes only completed managed downloads and preserves history + onlineRead.
+        let deletedRead = model.deleteReadDownloads()
+        XCTAssertEqual(deletedRead, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dl1.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dl2.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: userLocal.path))
+        XCTAssertTrue(model.library.onlineRead?.contains(manga.origin(for: ch1A)) == true)
+        XCTAssertFalse(model.existingChapterFiles.contains(saved1.id))
+
+        // Auto-delete when manually marked as read removes dl2 and un-opened Chapter record cleanly.
+        model.library.preferences.removeAfterMarkedRead = true
+        model.markChapters([manga.origin(for: ch2)], read: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dl2.path))
+        XCTAssertNil(model.chaptersByOrigin[manga.origin(for: ch2)])
+
+        // Mark duplicate read chapters as read marks ch1B when ch1A finishes.
+        model.markDuplicateChaptersRead(for: saved1)
+        XCTAssertTrue(model.library.onlineRead?.contains(manga.origin(for: ch1B)) == true)
+
+        // Smart Update restrictions skip completed / unread / not started entries accurately.
+        let completedManga = OnlineManga(id: 99, title: "Done Series", author: nil, description: nil,
+                                         sourceId: "source", url: "/done", status: "COMPLETED")
+        let completedEntry = FollowedSeries(manga: completedManga, source: "Sample", chapters: [ch1A])
+        model.library.preferences.skipUpdateCompleted = true
+        XCTAssertTrue(model.shouldSkipGlobalUpdate(completedEntry))
+        model.library.preferences.skipUpdateCompleted = false
+        XCTAssertFalse(model.shouldSkipGlobalUpdate(completedEntry))
+
+        let unreadEntry = FollowedSeries(manga: completedManga, source: "Sample", chapters: [chapter(10, number: 10)])
+        model.library.preferences.skipUpdateWithUnread = true
+        XCTAssertTrue(model.shouldSkipGlobalUpdate(unreadEntry))
+        model.library.preferences.skipUpdateWithUnread = false
+        model.library.preferences.skipUpdateNotStarted = true
+        XCTAssertTrue(model.shouldSkipGlobalUpdate(unreadEntry))
+    }
 }

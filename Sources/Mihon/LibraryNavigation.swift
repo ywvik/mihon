@@ -174,6 +174,8 @@ struct MoreView: View {
                     Button("Back Up Library…") { model.backup() }
                     Button("Restore Library…") { model.restore() }
                     Button("Import Android Backup…") { model.importAndroidBackup() }.disabled(model.importing)
+                    Divider()
+                    Button("Manage Storage & Cache…") { model.showStorage = true }
                 } label: { Label("Data and storage", systemImage: "externaldrive") }
             }
             Section {
@@ -196,5 +198,70 @@ struct MoreView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+}
+
+struct StorageSheet: View {
+    @Bindable var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var downloadsBytes: Int64?
+    @State private var coversBytes: Int64?
+    @State private var message: String?
+
+    private func format(_ bytes: Int64?) -> String {
+        guard let bytes else { return "Calculating…" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func refreshSizes() async {
+        let downloadsRoot = model.extensions.downloads
+        async let dlSize = Task.detached(priority: .utility) { LibraryModel.directoryBytes(downloadsRoot) }.value
+        async let coverSize = model.seriesCovers.diskBytes()
+        downloadsBytes = await dlSize
+        coversBytes = await coverSize
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Storage & Cache").font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            Form {
+                Section("Disk Usage") {
+                    LabeledContent("Downloaded chapters", value: format(downloadsBytes))
+                    LabeledContent("Cover cache", value: format(coversBytes))
+                }
+                Section("Cleanup") {
+                    Button("Delete Read Downloads") {
+                        let count = model.deleteReadDownloads()
+                        message = count == 0
+                            ? "No completed downloads to delete."
+                            : "Deleted \(count) completed " + (count == 1 ? "download." : "downloads.")
+                        Task { await refreshSizes() }
+                    }
+                    Button("Clear Cover Cache") {
+                        Task {
+                            await model.seriesCovers.clearCache()
+                            message = "Cover cache cleared."
+                            await refreshSizes()
+                        }
+                    }
+                    if FileManager.default.fileExists(atPath: model.extensions.downloads.path) {
+                        Button("Show Downloads in Finder") {
+                            NSWorkspace.shared.open(model.extensions.downloads)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(width: 440, height: 340)
+        .task { await refreshSizes() }
     }
 }

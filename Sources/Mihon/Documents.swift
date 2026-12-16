@@ -11,6 +11,7 @@ struct Page: Equatable {
     let file: URL
     var pdfIndex: Int?
     let size: CGSize
+    var modified: TimeInterval = 0
 
     var pending = false
     var isMissing: Bool { file.pathExtension == "mihon-missing" }
@@ -33,7 +34,8 @@ struct Page: Equatable {
               let height = info[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0 else { return nil }
         let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) > 4
         let size = rotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        return Page(file: file, size: size)
+        let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0
+        return Page(file: file, size: size, modified: mtime)
     }
 
     func render(limit: Int) -> CGImage? {
@@ -113,8 +115,11 @@ enum Documents {
     static let books = archives.union(["pdf"])
 
     static func contents(_ folder: URL) throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey],
-                                                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        try FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        )
             .filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey, .isPackageKey])).map {
                 $0.isSymbolicLink != true && $0.isPackage != true
             } ?? false }
@@ -185,13 +190,14 @@ enum Documents {
             guard let pdf = CGPDFDocument(url as CFURL), pdf.isUnlocked else {
                 throw ReadingError("This PDF is locked, missing or damaged.")
             }
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0
             let pages = (0..<min(pdf.numberOfPages, coverOnly ? 1 : Int.max)).compactMap { index -> Page? in
                 guard let pdfPage = pdf.page(at: index + 1) else { return nil }
                 let bounds = pdfPage.getBoxRect(.cropBox).size
                 guard bounds.width > 0 && bounds.height > 0 else { return nil }
                 let rotated = pdfPage.rotationAngle % 180 != 0
                 let size = rotated ? CGSize(width: bounds.height, height: bounds.width) : bounds
-                return Page(file: url, pdfIndex: index + 1, size: size)
+                return Page(file: url, pdfIndex: index + 1, size: size, modified: mtime)
             }
             document = Document(pages: pages)
         } else {

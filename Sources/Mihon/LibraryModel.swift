@@ -61,10 +61,40 @@ final class LibraryModel {
     let privacy = LibraryLock()
     let extensions: ExtensionCenter
     let seriesCovers: SeriesCovers
+    let home: URL
     private let storage: URL
     let backups: URL
+
+    private final class LookupCache {
+        var chapterIndexByID: [URL: Int]
+        var chaptersByOrigin: [URL: Chapter]
+        var firstChapterBySeriesKey: [String: Chapter]
+        var existingChapterFiles: Set<URL>?
+
+        init(chapters: [Chapter]) {
+            var byID = [URL: Int](minimumCapacity: chapters.count)
+            var byOrigin = [URL: Chapter]()
+            var bySeries = [String: Chapter]()
+            for (index, item) in chapters.enumerated() {
+                byID[item.id] = index
+                if let origin = item.origin, byOrigin[origin] == nil {
+                    byOrigin[origin] = item
+                }
+                if let key = item.sourceSeriesKey, bySeries[key] == nil {
+                    bySeries[key] = item
+                }
+            }
+            chapterIndexByID = byID
+            chaptersByOrigin = byOrigin
+            firstChapterBySeriesKey = bySeries
+        }
+    }
+
+    @ObservationIgnored private var lookupCache: LookupCache?
+
     var library = Library() {
         didSet {
+            lookupCache = nil
             saveTask?.cancel()
             let snapshot = library
             let destination = storage
@@ -87,8 +117,11 @@ final class LibraryModel {
     var downloadTask: Task<Void, Never>?
     var downloadProgress = ""
     var showDownloads = false
+    var showStorage = false
+    @ObservationIgnored private var pendingAutoDelete = Set<URL>()
     var shelf = Shelf.library
     var query = ""
+    var pendingGlobalSearch: String?
     var selectedSeries: URL?
     var selectedFollowedKey: String?
     var activeCategory: String?
@@ -131,6 +164,7 @@ final class LibraryModel {
     private var saveTask: Task<Void, Never>?
 
     init(home: URL = LibraryModel.home) {
+        self.home = home
         extensions = ExtensionCenter(home: home)
         seriesCovers = SeriesCovers(home: home)
         storage = home.appendingPathComponent("Library.json")
@@ -247,8 +281,39 @@ final class LibraryModel {
         return first.title.localizedStandardCompare(second.title) == .orderedAscending
     }
 
+    private func indexCache() -> LookupCache {
+        // Read library.chapters so SwiftUI Observation tracks mutations to the chapter list.
+        let chapters = library.chapters
+        if let lookupCache { return lookupCache }
+        let built = LookupCache(chapters: chapters)
+        lookupCache = built
+        return built
+    }
+
+    var chaptersByOrigin: [URL: Chapter] { indexCache().chaptersByOrigin }
+
+    func firstChapter(forSeriesKey key: String) -> Chapter? {
+        indexCache().firstChapterBySeriesKey[key]
+    }
+
+    var existingChapterFiles: Set<URL> {
+        let cache = indexCache()
+        if let existing = cache.existingChapterFiles { return existing }
+        let files = FileManager.default
+        var onDisk = Set<URL>()
+        for chapter in library.chapters where chapter.origin != nil {
+            if files.fileExists(atPath: chapter.url.path) { onDisk.insert(chapter.id) }
+        }
+        cache.existingChapterFiles = onDisk
+        return onDisk
+    }
+
+    func invalidateFileCache() {
+        lookupCache?.existingChapterFiles = nil
+    }
+
     func edit(_ id: URL, change: (inout Chapter) -> Void) {
-        guard let index = library.chapters.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = indexCache().chapterIndexByID[id] else { return }
         change(&library.chapters[index])
     }
 
@@ -315,7 +380,8 @@ final class LibraryModel {
     }
 
     var current: Chapter? {
-        guard var chapter = library.chapters.first(where: { $0.id == active }) else { return nil }
+        guard let active, let index = indexCache().chapterIndexByID[active] else { return nil }
+        var chapter = library.chapters[index]
         if let privatePage { chapter.page = privatePage }
         return chapter
     }
@@ -381,7 +447,9 @@ final class LibraryModel {
     var visible: [Int] { spreads.displayed(at: page, rtl: readerLayout.reversed) }
 
     func open(_ id: URL, at position: Int? = nil, image: URL? = nil, continuing: Bool = false) {
-        guard let item = library.chapters.first(where: { $0.id == id }) else { return }
+        let previousActive = active
+        guard let index = indexCache().chapterIndexByID[id] else { return }
+        let item = library.chapters[index]
         let preloaded: Document? = [nextAdjacent, prevAdjacent].compactMap { slot -> Document? in
             guard let slot, case .loaded(let chapter, let book) = slot.state, chapter.id == id else { return nil }
             return book
@@ -406,6 +474,7 @@ final class LibraryModel {
             viewerTransition = nil
             document = book
             active = id
+            if previousActive != id { flushAutoDelete() }
             secondHalf = false
             zoom = 1
             let requested = image.flatMap { file in book.pages.firstIndex { $0.file.standardizedFileURL == file.standardizedFileURL } }
@@ -486,6 +555,7 @@ final class LibraryModel {
         loading = false
         privatePage = nil
         active = nil
+        flushAutoDelete()
         readerSource = nil
         readerViewport = nil
         document = nil
@@ -517,7 +587,39 @@ final class LibraryModel {
 
     func markLastSpread() {
         guard !incognito, let active, let count = document?.pages.count, visible.contains(count - 1) else { return }
-        if current?.missingPages == nil { edit(active) { $0.completed = true } }
+        guard let item = current, item.missingPages == nil else { return }
+        let newlyCompleted = !item.completed
+        if newlyCompleted { edit(active) { $0.completed = true } }
+        if let origin = item.origin {
+            if library.preferences.removeAfterRead == true && isManagedDownload(item) {
+                pendingAutoDelete.insert(origin)
+            }
+            if newlyCompleted && readerSettings.markDuplicateRead {
+                markDuplicateChaptersRead(for: item)
+            }
+        }
+    }
+
+    func flushAutoDelete() {
+        guard !pendingAutoDelete.isEmpty else { return }
+        let ready = pendingAutoDelete.filter { origin in
+            current?.origin != origin && stream?.chapter.origin != origin
+        }
+        guard !ready.isEmpty else { return }
+        pendingAutoDelete.subtract(ready)
+        _ = deleteDownloads(for: ready)
+    }
+
+    func markDuplicateChaptersRead(for item: Chapter) {
+        guard let key = item.onlineSeries, let link = item.chapterLink,
+              let (manga, chapters) = sourceChapters(for: key),
+              let finished = chapters.first(where: { $0.url == link }),
+              let number = finished.number else { return }
+        let duplicates = Set(chapters.compactMap { chapter -> URL? in
+            guard chapter.url != link, chapter.number == number else { return nil }
+            return manga.origin(for: chapter)
+        })
+        if !duplicates.isEmpty { library.mark(duplicates, read: true) }
     }
 
     func arrow(right: Bool, skipChapter: Bool) {

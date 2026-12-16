@@ -111,11 +111,54 @@ extension LibraryModel {
         !importing && !extensions.busy && (!library.folders.isEmpty || library.subscriptions?.isEmpty == false)
     }
 
+    func shouldSkipGlobalUpdate(_ entry: FollowedSeries) -> Bool {
+        let prefs = library.preferences
+        if prefs.skipUpdateCompleted == true && entry.manga.status?.uppercased() == "COMPLETED" {
+            return true
+        }
+        guard prefs.skipUpdateWithUnread == true || prefs.skipUpdateNotStarted == true else { return false }
+        let local = chaptersByOrigin
+        let completed = library.onlineRead ?? []
+        var hasUnread = false
+        var hasStarted = false
+        for chapter in entry.chapters {
+            let origin = entry.manga.origin(for: chapter)
+            let saved = local[origin]
+            let isRead = saved?.completed ?? completed.contains(origin)
+            if isRead || saved?.opened != nil { hasStarted = true }
+            if !isRead { hasUnread = true }
+        }
+        if prefs.skipUpdateWithUnread == true && hasUnread { return true }
+        if prefs.skipUpdateNotStarted == true && !hasStarted { return true }
+        return false
+    }
+
+    func followSeries(_ manga: OnlineManga, source: String, chapters: [OnlineChapter]) {
+        var entry = FollowedSeries(manga: manga, source: source, chapters: chapters)
+        if let defaultCat = library.preferences.defaultCategory, !defaultCat.isEmpty,
+           categories.contains(defaultCat) {
+            entry.categories.insert(defaultCat)
+        }
+        library.follow(entry)
+    }
+
+    func markChapters(_ origins: Set<URL>, read: Bool) {
+        library.mark(origins, read: read)
+        if read && library.preferences.removeAfterMarkedRead == true {
+            _ = deleteDownloads(for: origins)
+        }
+    }
+
     func checkUpdates(only seriesID: String? = nil, automatic: Bool = false) {
         if seriesID == nil { add(library.folders, refresh: true) }
-        let entries = library.following.filter { seriesID == nil || $0.id == seriesID }
-        guard !entries.isEmpty, !extensions.busy else { return }
+        let allEntries = library.following.filter { seriesID == nil || $0.id == seriesID }
+        let entries = seriesID == nil ? allEntries.filter { !shouldSkipGlobalUpdate($0) } : allEntries
+        guard !allEntries.isEmpty, !extensions.busy else { return }
         if seriesID == nil { library.lastCheck = Date() }
+        if entries.isEmpty {
+            if !automatic { status = "All library entries skipped by Smart Update" }
+            return
+        }
         extensions.run("Checking for new chapters…") {
             defer { self.status = nil }
             do {
@@ -158,7 +201,7 @@ extension LibraryModel {
         guard let key = chapter.sourceSeriesKey, library.subscriptions?[key] == nil else { return }
         if let (manga, chapters) = sourceChapters(for: key) {
             let sourceName = extensions.sources.first { $0.id == manga.sourceId }?.name ?? ""
-            library.follow(FollowedSeries(manga: manga, source: sourceName, chapters: chapters))
+            followSeries(manga, source: sourceName, chapters: chapters)
             status = "Added “\(manga.title)” to Library"
             return
         }
@@ -174,13 +217,13 @@ extension LibraryModel {
             let manga = await detailFetch ?? stored
             let resolved = manga.seriesKey == key ? manga : stored
             let sourceName = self.extensions.sources.first { $0.id == resolved.sourceId }?.name ?? ""
-            self.library.follow(FollowedSeries(manga: resolved, source: sourceName, chapters: chapters))
+            self.followSeries(resolved, source: sourceName, chapters: chapters)
             self.status = "Added “\(resolved.title)” to Library"
         }
     }
 
     var pendingUpdates: [LibraryUpdateItem] {
-        let local = library.chaptersByOrigin
+        let local = chaptersByOrigin
         let completed = library.onlineRead ?? []
         var items = [LibraryUpdateItem]()
         for entry in library.following where !entry.pending.isEmpty {
@@ -225,35 +268,6 @@ extension LibraryModel {
         library.follow(entry)
         if extensions.title?.seriesKey == entry.id { extensions.chapters = chapters }
         if entry.autoDownload { enqueue(manga, chapters: additions.reversed()) }
-    }
-}
-
-struct FollowingView: View {
-    @Bindable var model: LibraryModel
-    let entries: [FollowedSeries]
-
-    @AppStorage("listStyle") private var listStyle = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(model.shelf == .updates ? "New Chapters" : "Following").font(.title2.bold())
-            MangaGrid(list: listStyle) {
-                ForEach(entries) { entry in
-                    let subtitle = entry.source == entry.manga.title ? entry.manga.author ?? "" : entry.source
-                    let count = entry.chapters.count
-                    MangaEntry(list: listStyle, cover: MangaCover(model: model, manga: entry.manga),
-                               title: entry.manga.title, subtitle: subtitle,
-                               caption: count == 1 ? "1 chapter" : "\(count) chapters",
-                               open: { model.seriesDetail = entry }) {
-                        if !entry.pending.isEmpty {
-                            Text("\(entry.pending.count) new").font(.caption.bold())
-                                .foregroundStyle(.white).padding(7)
-                                .background(Color.accentColor, in: Capsule())
-                        }
-                    }
-                }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
     }
 }
 

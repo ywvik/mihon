@@ -68,6 +68,12 @@ struct Preferences: Codable {
     var brightness: Double?
     var skipCompleted: Bool?
     var downloadAhead: Int?
+    var removeAfterRead: Bool?
+    var removeAfterMarkedRead: Bool?
+    var skipUpdateWithUnread: Bool?
+    var skipUpdateNotStarted: Bool?
+    var skipUpdateCompleted: Bool?
+    var defaultCategory: String?
     var hideRead = false
     var hideLibraryEntries: Bool?
     var dailyBackups: Bool?
@@ -217,6 +223,7 @@ struct Library: Codable {
     var onlineRead: Set<URL>?
     var starredChapters: Set<URL>?
     var pinnedSources: Set<String>?
+    var lastUsedSource: String?
     var queue: [DownloadJob]?
 
     mutating func add(_ sources: [Chapter]) {

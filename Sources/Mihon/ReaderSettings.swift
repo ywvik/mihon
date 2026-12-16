@@ -95,6 +95,11 @@ struct ReaderSettings: Codable, Equatable {
         set { skipFilteredChapters = newValue }
     }
     var skipDuplicates = false
+    var markDuplicateReadChapters: Bool?
+    var markDuplicateRead: Bool {
+        get { markDuplicateReadChapters ?? false }
+        set { markDuplicateReadChapters = newValue }
+    }
     var alwaysShowChapterTransition: Bool?
     var alwaysShowTransition: Bool {
         get { alwaysShowChapterTransition ?? true }
@@ -281,6 +286,8 @@ struct ReaderPreferencesView: View {
             Toggle("Skip filtered chapters", isOn: $model.readerSettings.skipFiltered)
             Toggle("Skip duplicate chapters", isOn: $model.readerSettings.skipDuplicates)
                 .help("Prefer the current translation group when a chapter has several releases.")
+            Toggle("Mark duplicate read chapters as read", isOn: $model.readerSettings.markDuplicateRead)
+                .help("Automatically mark other uploads of the same chapter number as read.")
             Toggle("Skip completed chapters", isOn: Binding(get: { model.library.preferences.skipCompleted == true },
                                                             set: { model.library.preferences.skipCompleted = $0 }))
         }
