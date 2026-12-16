@@ -55,6 +55,12 @@ enum Ordering: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+struct OpeningChapter: Equatable {
+    let title: String
+    let series: String
+    let canCancelExtension: Bool
+}
+
 @MainActor @Observable
 final class LibraryModel {
     nonisolated static let home = URL.applicationSupportDirectory.appendingPathComponent("MihonMac", isDirectory: true)
@@ -133,6 +139,7 @@ final class LibraryModel {
     var error: String?
     var status: String?
     var document: Document?
+    var openingChapter: OpeningChapter?
     var stream: ChapterStream?
     var active: URL?
     @ObservationIgnored weak var readerViewport: ReaderScrollView?
@@ -459,6 +466,7 @@ final class LibraryModel {
             if readerSource?.manga.seriesKey != item.onlineSeries { readerSource = nil }
             readerSession = UUID()
             viewerTransition = nil
+            openingChapter = nil
             document = book
             active = id
             if previousActive != id { flushAutoDelete() }
@@ -496,14 +504,25 @@ final class LibraryModel {
             loading = false
             return
         }
+        if document == nil {
+            openingChapter = OpeningChapter(title: item.title, series: item.series, canCancelExtension: false)
+        }
         loadTask = Task {
             let work = Task.detached(priority: .userInitiated) { try item.loadDocument() }
             do {
                 let book = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    openingChapter = nil
+                    loading = false
+                    return
+                }
                 present(book)
             } catch {
-                guard !Task.isCancelled else { return }
+                openingChapter = nil
+                guard !Task.isCancelled else {
+                    loading = false
+                    return
+                }
                 autoplay = false
                 self.error = "\(item.title) — \(error.localizedDescription)"
             }
@@ -527,7 +546,17 @@ final class LibraryModel {
         if !splits(page) { secondHalf = false }
     }
 
+    func cancelOpening() {
+        let cancelExt = openingChapter?.canCancelExtension == true
+        openingChapter = nil
+        loadTask?.cancel()
+        loading = false
+        if cancelExt { extensions.cancel() }
+    }
+
     func close() {
+        if openingChapter?.canCancelExtension == true { extensions.cancel() }
+        openingChapter = nil
         prevAdjacent?.task?.cancel()
         nextAdjacent?.task?.cancel()
         prevAdjacent = nil

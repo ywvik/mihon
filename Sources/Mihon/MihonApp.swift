@@ -72,6 +72,11 @@ extension LibraryModel {
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
+        if openingChapter != nil && active == nil && event.keyCode == 53 &&
+            NSApp.keyWindow == NSApp.mainWindow && NSApp.keyWindow?.attachedSheet == nil {
+            cancelOpening()
+            return true
+        }
         guard active != nil, NSApp.keyWindow == NSApp.mainWindow, NSApp.keyWindow?.attachedSheet == nil,
               !(NSApp.keyWindow?.firstResponder is NSTextView) else { return false }
         let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
@@ -200,10 +205,12 @@ struct RootView: View {
             if let book = model.document, let item = model.current {
                 ReaderView(model: model, item: item, document: book)
                     .id(model.readerSession)
+            } else if let opening = model.openingChapter {
+                ReaderLoadingView(model: model, opening: opening)
             } else {
                 LibraryView(model: model)
             }
-            if model.loading || model.importing {
+            if (model.loading && model.openingChapter == nil) || model.importing {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     if model.waitingForChapter != nil {
@@ -248,6 +255,35 @@ struct RootView: View {
         .sheet(isPresented: $model.showStorage) { StorageSheet(model: model) }
         .sheet(isPresented: $model.showQuickSwitcher) { QuickSwitcherSheet(model: model) }
         .sheet(isPresented: $model.showHelp) { ShortcutView() }
+    }
+}
+
+struct ReaderLoadingView: View {
+    @Bindable var model: LibraryModel
+    let opening: OpeningChapter
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.regular)
+                    .tint(.white)
+                Text(model.extensions.work ?? "Loading chapter…")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .environment(\.colorScheme, .dark)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(opening.title)
+        .navigationSubtitle(opening.series)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { model.cancelOpening() } label: { Label("Library", systemImage: "chevron.backward") }
+                    .help("Back to library (Esc)")
+            }
+        }
     }
 }
 

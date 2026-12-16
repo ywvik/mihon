@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Clicking any online or local chapter now opens the reader immediately on a black loading screen while pages load in the background (press `Esc` or `< Library` to cancel at any time).
 - Visual polish pass verified against live macOS window captures: multi-row wrapping genre tags (`FlowLayout`), vibrant accent progress bars and glowing `Resume` button, softer macOS-native row highlight and balanced titlebar/header in Studio 3-Pane, trailing fade on overflowing category tabs, no duplicate sidebar categories when category tabs are shown, distinct indigo badges for new updates, and mini cover thumbnails in the `⌘K` Quick Switcher.
 - Added Long Strip lookahead page prefetching for smoother webtoon scrolling, live page scrubbing preview above the reader slider, `⌘ + Scroll Wheel` smooth zooming, missing chapter gap indicators and reading progress bars on manga pages, direct Check for Updates / Download Unread / Mark All Read / Remove actions in Library context menus, and `⌘1`–`⌘5` shelf navigation shortcuts.
 - Added a Quick Switcher (`⌘K`) to jump straight to any manga, shelf, interface style, or library action, added custom cover support and visible personal notes on manga pages, added Share links, expanded Reading Statistics with completion percentage and top genres/sources, added single-key reader shortcuts (`J`/`K`, `[`/`]`, `M`, `F`), and removed redundant toolbar/menu/footer options across Reader, Library, More, and Manga pages.

@@ -264,12 +264,27 @@ final class ExtensionCenter {
     }
 
     func read(_ item: OnlineChapter, manga: OnlineManga, in model: LibraryModel, open: Bool = true) {
+        guard !busy else { return }
+        if open && model.document == nil {
+            model.seriesDetail = nil
+            model.openingChapter = OpeningChapter(title: item.name, series: manga.title, canCancelExtension: true)
+        }
         run("Preparing chapter…") {
-            let client = try await self.connect()
-            let saved = try await self.save(item, title: manga, api: client, in: model, open: open) { self.work = $0 }
-            if let missing = saved.missingPages {
-                self.status = "\(missing) pages unavailable. Use Retry to fetch them again."
-            } else { self.status = "Saved to Library" }
+            defer {
+                if open && model.active == nil { model.openingChapter = nil }
+            }
+            do {
+                let client = try await self.connect()
+                let saved = try await self.save(item, title: manga, api: client, in: model, open: open) { self.work = $0 }
+                if let missing = saved.missingPages {
+                    self.status = "\(missing) pages unavailable. Use Retry to fetch them again."
+                } else { self.status = "Saved to Library" }
+            } catch {
+                if open && !Task.isCancelled && model.shelf != .extensions && model.seriesDetail == nil {
+                    model.error = error.localizedDescription
+                }
+                throw error
+            }
         }
     }
 

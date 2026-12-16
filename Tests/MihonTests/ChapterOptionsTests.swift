@@ -523,4 +523,45 @@ final class ChapterOptionsTests: XCTestCase {
         XCTAssertEqual(ChapterList.chapterGap(between: 15, and: 10), 4)
         XCTAssertNil(ChapterList.chapterGap(between: nil, and: 5))
     }
+
+    @MainActor
+    func testOpeningChapterShowsImmediateBlackLoadingScreenAndCancelsCleanly() async throws {
+        _ = NSApplication.shared
+        let scratch = try ScratchFolder()
+        let model = LibraryModel(home: scratch.url)
+        let folder = scratch.url.appendingPathComponent("Series/Chapter 1", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 12, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try png.write(to: folder.appendingPathComponent("001.png"))
+        let ch = Chapter(url: folder, series: "Series")
+        model.library.add([ch])
+
+        // Opening a local chapter sets openingChapter synchronously on frame 0 before loadDocument completes.
+        model.open(ch.id)
+        XCTAssertEqual(model.openingChapter, OpeningChapter(title: ch.title, series: "Series", canCancelExtension: false))
+
+        // Verify ReaderLoadingView renders cleanly.
+        if let opening = model.openingChapter {
+            let host = NSHostingView(rootView: ReaderLoadingView(model: model, opening: opening))
+            host.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+            host.layoutSubtreeIfNeeded()
+        }
+
+        // Wait for async document load to finish and transition seamlessly into the reader.
+        for _ in 0..<40 where model.document == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNotNil(model.document)
+        XCTAssertNil(model.openingChapter)
+
+        // Closing and cancelling an opening state clears openingChapter cleanly.
+        model.close()
+        model.openingChapter = OpeningChapter(title: "Chapter 2", series: "Series", canCancelExtension: true)
+        model.cancelOpening()
+        XCTAssertNil(model.openingChapter)
+    }
 }
